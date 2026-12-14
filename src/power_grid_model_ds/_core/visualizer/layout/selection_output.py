@@ -5,8 +5,16 @@
 """Selection tables, graphs, and measurement-comparison guidance."""
 
 import math
+from typing import TypedDict
 
 from dash import Input, Output, callback, dcc, html
+
+from power_grid_model_ds._core.visualizer.graph_action_styles import (
+    GRAPH_ACTION_BUTTON_STYLE,
+)
+
+_AriaHidden = TypedDict("_AriaHidden", {"aria-hidden": str})
+_ARIA_HIDDEN: _AriaHidden = {"aria-hidden": "true"}
 
 SELECTION_OUTPUT_HEADER_STYLE = {"margin": "20px 0 10px 0"}
 _SELECTION_OUTPUT_STYLE = {"overflowX": "scroll", "textAlign": "center", "margin": "10px"}
@@ -97,6 +105,12 @@ SELECTION_OUTPUT_HTML = html.Div(
 SELECTION_GRAPH_HTML = html.Div(
     [
         dcc.Store(id="selected-selection-cell"),
+        # Explicitly retained graph selections for F14.
+        dcc.Store(
+            id="retained-graph-selections",
+            data=[],
+            storage_type="memory",
+        ),
         html.Div(
             [
                 html.Div(
@@ -157,7 +171,59 @@ SELECTION_GRAPH_HTML = html.Div(
             id="sigma-multiplier-controls",
             style=_CONTROLS_STYLE,
         ),
-        dcc.Graph(id="selection-graph", style=_HIDDEN_STYLE),
+        # Keep the legacy graph mounted for its existing callback,
+        # but display graphs through the retained collection instead.
+        html.Div(
+            dcc.Graph(
+                id="selection-graph",
+                style={"display": "none"},
+            ),
+            style={"display": "none"},
+        ),
+        html.Div(
+            [
+                html.Div(
+                    [
+                        html.H5(
+                            "Selected graphs",
+                            style={
+                                "margin": "0",
+                                "fontWeight": "600",
+                            },
+                        ),
+                        html.Button(
+                            [
+                                html.I(
+                                    className="fa-solid fa-trash-can",
+                                    style={"marginRight": "8px"},
+                                    **_ARIA_HIDDEN,
+                                ),
+                                "Clear all graphs",
+                            ],
+                            id="clear-retained-graphs",
+                            n_clicks=0,
+                            className="btn btn-danger",
+                            title="Remove all selected graphs",
+                            style=GRAPH_ACTION_BUTTON_STYLE,
+                        ),
+                    ],
+                    style={
+                        "display": "flex",
+                        "justifyContent": "space-between",
+                        "alignItems": "center",
+                        "gap": "16px",
+                        "marginBottom": "16px",
+                        "flexWrap": "wrap",
+                    },
+                ),
+                html.Div(
+                    id="retained-graphs-container",
+                    children=[],
+                ),
+            ],
+            id="retained-graphs-section",
+            style={"marginTop": "15px"},
+        ),
     ],
     style={"margin": "10px"},
 )

@@ -28,7 +28,9 @@ NOTE_VISIBLE = {
 
 
 def test_guidance_layout_without_timer():
-    controls = SELECTION_GRAPH_HTML.children[1]
+    controls = next(
+        child for child in SELECTION_GRAPH_HTML.children if getattr(child, "id", None) == "sigma-multiplier-controls"
+    )
     assert controls.id == "sigma-multiplier-controls"
     assert controls.style["display"] == "none"
 
@@ -65,8 +67,7 @@ def test_guidance_layout_without_timer():
     assert "finite number" in error.children[1].children
     assert len(error.children) == 2
 
-    assert len(SELECTION_GRAPH_HTML.children) == 3
-    assert SELECTION_GRAPH_HTML.children[2].id == "selection-graph"
+    assert all(getattr(child, "id", None) != "sigma-guidance-timer" for child in SELECTION_GRAPH_HTML.children)
 
 
 def test_visible_voltage_comparison_shows_note():
