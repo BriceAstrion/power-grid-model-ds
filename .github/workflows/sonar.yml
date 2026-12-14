@@ -44,7 +44,7 @@ jobs:
           uv run coverage xml 
 
       - name: SonarCloud Scan
-        if: ${{ (github.event_name == 'push') || (github.event.pull_request.head.repo.owner.login == 'PowerGridModel') }}
+        if: ${{ github.repository == 'PowerGridModel/power-grid-model-ds' && ((github.event_name == 'push') || (github.event.pull_request.head.repo.owner.login == 'PowerGridModel')) }}
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
