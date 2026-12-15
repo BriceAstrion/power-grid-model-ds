@@ -872,7 +872,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--case",
-        choices=(*CASES, "calculated", "f13-agreement", "f13-pagination", "f13-scalability", "f13-missing"),
+        choices=(
+            *CASES,
+            "calculated",
+            "calculated-mixed",
+            "f13-agreement",
+            "f13-pagination",
+            "f13-scalability",
+            "f13-missing",
+        ),
         default="integrated",
     )
     parser.add_argument("--list", action="store_true", help="List available manual scenarios and exit")
@@ -902,7 +910,7 @@ def main():
     if args.list:
         for case in CASES.values():
             print(f"{case.name:12} {case.description}")
-        print("Additional cases: calculated, f13-agreement, f13-pagination, f13-scalability, f13-missing")
+        print("Cases: calculated, calculated-mixed, f13-agreement, f13-pagination, f13-scalability, f13-missing")
         return
     if args.validate_fixtures:
         _validate_all_fixtures()
@@ -979,7 +987,42 @@ def attach_sensors(grid, sensor_input):
     grid.check_ids()
 
 
-def generate_dataset(nr_nodes, nr_days, step_minutes, generator_dir):
+def add_branch_measurements(inputs, updates, truth):
+    """Add both ends, From only and To only on successive in-service lines."""
+    group = ComponentType.sym_power_sensor
+    lines = inputs[ComponentType.line]
+    active = lines["id"][(lines["from_status"] == 1) & (lines["to_status"] == 1)]
+    if len(active) < 3:
+        raise ValueError("The mixed case requires at least three in-service lines.")
+    line_output = truth[ComponentType.line]
+    start_id = 1 + max(int(rows["id"].max()) for rows in inputs.values() if len(rows))
+    ends = [(int(line), side) for i, line in enumerate(active) for side in (("from", "to"), ("from",), ("to",))[i % 3]]
+    sensors = initialize_array(DatasetType.input, group, len(ends))
+    samples = initialize_array(DatasetType.update, group, (len(line_output), len(ends)))
+    sensors["id"] = np.arange(start_id, start_id + len(ends))
+    samples["id"] = sensors["id"]
+    columns = {int(key): i for i, key in enumerate(line_output["id"][0])}
+    rng = np.random.default_rng(MEASUREMENT_SEED + 1)
+    for index, (line, side) in enumerate(ends):
+        column = columns[line]
+        if not np.all(line_output["id"][:, column] == line):
+            raise ValueError("Power-flow line order varies between scenarios.")
+        sensors["measured_object"][index] = line
+        sensors["measured_terminal_type"][index] = getattr(MeasuredTerminalType, f"branch_{side}")
+        p = line_output[f"p_{side}"][:, column]
+        q = line_output[f"q_{side}"][:, column]
+        sigma = max(50.0, 0.02 * np.hypot(p[0], q[0]))
+        sensors["power_sigma"][index] = sigma
+        for field, values in (("p_measured", p), ("q_measured", q)):
+            samples[field][:, index] = values + rng.normal(0, sigma, len(values))
+            sensors[field][index] = samples[field][0, index]
+    # Preserve the structured dtypes, including padding used by the calculation library.
+    inputs[group] = np.concatenate((inputs[group], sensors), dtype=sensors.dtype)
+    updates[group] = np.concatenate((updates[group], samples), axis=1, dtype=samples.dtype)
+    print(f"Added {len(ends)} branch sensors on {len(active)} lines. First three line IDs: {active[:3]}")
+
+
+def generate_dataset(nr_nodes, nr_days, step_minutes, generator_dir, *, mixed=False):
     """Generate synthetic measurements and state-estimation results."""
     if generator_dir is None or not generator_dir.is_dir():
         raise ValueError("Supply --generator-dir pointing to power-grid-model-ai/tests/data")
@@ -1041,6 +1084,9 @@ def generate_dataset(nr_nodes, nr_days, step_minutes, generator_dir):
         sensor_metadata=sensor_metadata,
         measurement_seed=MEASUREMENT_SEED,
     )
+
+    if mixed:
+        add_branch_measurements(sensor_input, sensor_updates, truth_output)
 
     update_data = dict(load_updates)
     update_data.update(sensor_updates)
@@ -1433,8 +1479,11 @@ def verify_calculated_comparisons(grid, updates, output, scenarios):
 
 def run_extended_case(args):
     start = perf_counter()
-    if args.case == "calculated":
-        grid, updates, output, count = generate_dataset(args.nodes, args.days, args.step_minutes, args.generator_dir)
+    calculated = args.case in ("calculated", "calculated-mixed")
+    if calculated:
+        grid, updates, output, count = generate_dataset(
+            args.nodes, args.days, args.step_minutes, args.generator_dir, mixed=args.case == "calculated-mixed"
+        )
         step = args.step_minutes
     else:
         records = (
@@ -1452,7 +1501,7 @@ def run_extended_case(args):
     scenarios = sorted({0, (count - 1) // 2, count - 1})
     start = perf_counter()
     agreement = verify_agreement(grid, updates, output, scenarios)
-    comparisons = verify_calculated_comparisons(grid, updates, output, scenarios) if args.case == "calculated" else None
+    comparisons = verify_calculated_comparisons(grid, updates, output, scenarios) if calculated else None
     checks = (
         _unique_checks(
             COMMON_CHECKS,
@@ -1463,7 +1512,7 @@ def run_extended_case(args):
                 "Check sigma multipliers 1, 2 and 3 against reference values.",
             ),
         )
-        if args.case == "calculated"
+        if calculated
         else F13_CHECKS
     )
     report = {

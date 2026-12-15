@@ -175,3 +175,23 @@ def test_narrow_range_keeps_five_distinct_marks_in_megawatts():
     legend = build_electrical_legend(0, summary=summary, quantity="p_residual", display_unit="MW")
     ticks = legend.children[2].children[1].children
     assert [float(tick.children) for tick in ticks] == [0.001, 0.0010025, 0.001005, 0.0010075, 0.00101]
+
+
+def test_visible_magnitudes_round_large_ticks_only():
+    summary = {"minimum": 0.06, "maximum": 36703.408}
+    legend = build_electrical_legend(191, summary=summary, quantity="p_residual")
+    bar, labels, note = legend.children[2].children
+    assert [label.children for label in labels.children] == ["0.06", "9,176", "18,352", "27,528", "36,703"]
+    assert "visible magnitudes" in note.children
+    props = bar.to_plotly_json()["props"]
+    assert props["data-whole-threshold"] == "1000"
+    assert float(props["data-high"]) == summary["maximum"]
+
+
+def test_signed_scale_explains_symmetric_bounds():
+    summary = {"minimum": -15222, "maximum": 257070}
+    legend = build_electrical_legend(191, summary=summary, quantity="p_residual", mode="signed")
+    _, labels, note = legend.children[2].children
+    assert [label.children for label in labels.children] == ["-257,070", "-128,535", "0", "128,535", "257,070"]
+    assert "largest visible magnitude" in note.children
+    assert "-15,222" in str(legend.children[1])

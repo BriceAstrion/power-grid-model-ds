@@ -100,7 +100,7 @@ def display_scale(quantity, requested):
 
 
 SMALL_VALUE = 0.01
-LARGE_VALUE = 1e4
+LARGE_VALUE = 1_000
 
 
 def display_number(value, factor):
@@ -169,19 +169,20 @@ def _scale_bar(quantity, display_unit, summary, mode):
                 "data-high": str(upper * factor),
                 "data-unit": unit,
                 "data-precision": str(precision),
+                "data-whole-threshold": str(LARGE_VALUE),
             },
             style={"background": f"linear-gradient(to right, {colours})"},
         )
     ]
     children.append(html.Div([html.Span(tick) for tick in ticks], className="electrical-scale-endpoints"))
-    if mode == "absolute" and supports_signed_scale(quantity):
-        width = display_number(upper - lower, factor)
-        children.append(
-            html.Div(
-                f"Range width {width} {unit} · Colours compare magnitudes within this scenario.",
-                className="scale-range-note",
-            )
-        )
+    note = "Scale based on visible results in this scenario."
+    if supports_signed_scale(quantity):
+        if mode == "signed":
+            note = "Scale centred on zero using the largest visible magnitude. Red indicates negative, green positive."
+        else:
+            width = display_number(upper - lower, factor)
+            note = f"Range width {width} {unit} · Scale based on visible magnitudes in this scenario."
+    children.append(html.Div(note, className="scale-range-note"))
     return html.Div(children, className="heatmap-scale")
 
 
