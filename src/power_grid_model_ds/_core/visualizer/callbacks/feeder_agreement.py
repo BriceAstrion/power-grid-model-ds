@@ -9,6 +9,7 @@ from dash.exceptions import PreventUpdate
 
 from power_grid_model_ds._core.visualizer import server_state
 from power_grid_model_ds._core.visualizer.feeder_agreement_adapter import (
+    prepare_power_agreement_overview,
     prepare_voltage_agreement_overview,
 )
 from power_grid_model_ds._core.visualizer.feeder_agreement_selection import (
@@ -18,6 +19,7 @@ from power_grid_model_ds._core.visualizer.feeder_agreement_selection import (
     paginate_measurements,
 )
 from power_grid_model_ds._core.visualizer.layout.feeder_agreement import (
+    AGREEMENT_UNITS,
     DETAILS_ID,
     GROUP_ID,
     GROUP_OPTIONS_ID,
@@ -27,9 +29,12 @@ from power_grid_model_ds._core.visualizer.layout.feeder_agreement import (
     PAGE_STATUS_ID,
     PAGE_STORE_ID,
     PREVIOUS_ID,
+    QUANTITY_ID,
     SCOPE_BUTTON_TYPE,
     SORT_ID,
     SUMMARY_ID,
+    UNIT_ID,
+    agreement_quantity,
     group_options,
     render_details,
     render_measurement_page,
@@ -42,7 +47,14 @@ from power_grid_model_ds._core.visualizer.scenario_selection import (
 )
 
 
-def _prepare_overview(scenario_index: object):
+@callback(Output(UNIT_ID, "options"), Output(UNIT_ID, "value"), Input(QUANTITY_ID, "value"))
+def agreement_units(quantity: str):
+    """Update unit choices and select the native unit in one callback."""
+    units = AGREEMENT_UNITS[quantity]
+    return list(units), units[0]
+
+
+def _prepare_overview(scenario_index: object, unit: str = "V"):
     """Prepare a read-only overview or return an explanatory message."""
     if scenario_index is None or scenario_index == "":
         return None, "Select a scenario index to view measurements."
@@ -67,12 +79,23 @@ def _prepare_overview(scenario_index: object):
         return None, "Agreement overview unavailable: no output data."
 
     try:
-        overview = prepare_voltage_agreement_overview(
-            grid=server_state.get_grid(),
-            update_data=update_data,
-            output_data=output_data,
-            scenario_index=scenario_index,
-        )
+        if unit in AGREEMENT_UNITS["u"]:
+            overview = prepare_voltage_agreement_overview(
+                grid=server_state.get_grid(),
+                update_data=update_data,
+                output_data=output_data,
+                scenario_index=scenario_index,
+            )
+        else:
+            overview = prepare_power_agreement_overview(
+                grid=server_state.get_grid(),
+                update_data=update_data,
+                output_data=output_data,
+                scenario_index=scenario_index,
+                quantity=agreement_quantity(unit),
+            )
+            if not overview.network.total_count:
+                raise ValueError("No symmetric power sensors are available in this network.")
     except (ValueError, TypeError, KeyError, IndexError, NotImplementedError) as error:
         return None, f"Agreement overview unavailable: {error}"
 
@@ -120,9 +143,10 @@ def choose_group(
 def update_agreement_summary(
     scenario_index: object,
     current_group: str | None,
+    unit: str = "V",
 ):
     """Refresh the summary and reconcile the selected drilldown scope."""
-    overview, message = _prepare_overview(scenario_index)
+    overview, message = _prepare_overview(scenario_index, unit)
 
     if overview is None:
         return (
@@ -135,7 +159,7 @@ def update_agreement_summary(
     selection = choose_group(options, current_group)
 
     return (
-        render_summary(overview, selection),
+        render_summary(overview, selection, unit),
         options,
         selection,
     )
@@ -165,20 +189,22 @@ def handle_scope_click(
         {"type": SCOPE_BUTTON_TYPE, "scope": ALL},
         "n_clicks",
     ),
+    Input(UNIT_ID, "value"),
     State(GROUP_OPTIONS_ID, "data"),
     State(GROUP_ID, "data"),
 )
 def update_summary_selection(
     scenario_index: object,
     _scope_clicks: list[int | None],
+    unit: str,
     options: list[dict[str, str]] | None,
     current_group: str | None,
 ):
     """Handle scenario changes and dynamic summary button clicks."""
     triggered_id = ctx.triggered_id
 
-    if triggered_id is None or "scenario-selector.value" in ctx.triggered_prop_ids:
-        return update_agreement_summary(scenario_index, current_group)
+    if triggered_id is None or {"scenario-selector.value", f"{UNIT_ID}.value"}.intersection(ctx.triggered_prop_ids):
+        return update_agreement_summary(scenario_index, current_group, unit)
 
     click_count = ctx.triggered[0]["value"] if ctx.triggered else None
 
@@ -260,15 +286,17 @@ def resolve_sort_mode(value: object) -> MeasurementSort:
     return MeasurementSort.LARGEST
 
 
-def prepare_measurement_page(
+def prepare_measurement_page(  # noqa: PLR0913  # pylint: disable=too-many-arguments
     scenario_index: object,
     selection: str | None,
     sort_value: object,
     current_page: object,
     triggered_id: object,
+    *,
+    unit: str = "V",
 ):
     """Prepare the current page and its navigation state."""
-    overview, _message = _prepare_overview(scenario_index)
+    overview, _message = _prepare_overview(scenario_index, unit)
 
     if overview is None:
         return None, 0, "", True, True, []
@@ -305,7 +333,7 @@ def prepare_measurement_page(
     status = f"{page.total_count} {noun}"
 
     return (
-        render_measurement_page(page),
+        render_measurement_page(page, unit),
         page.page_index,
         status,
         page.page_index == 0,
@@ -327,6 +355,7 @@ def resolve_measurement_trigger(
     previous_disabled, next_disabled = navigation_disabled
 
     reset_properties = (
+        f"{UNIT_ID}.value",
         "scenario-selector.value",
         f"{GROUP_ID}.data",
         f"{SORT_ID}.value",
@@ -385,6 +414,7 @@ def resolve_measurement_trigger(
     Input(PREVIOUS_ID, "n_clicks"),
     Input(NEXT_ID, "n_clicks"),
     Input({"type": PAGE_BUTTON_TYPE, "page": ALL}, "n_clicks"),
+    Input(UNIT_ID, "value"),
     State(PAGE_STORE_ID, "data"),
     State(PREVIOUS_ID, "disabled"),
     State(NEXT_ID, "disabled"),
@@ -398,6 +428,7 @@ def update_measurement_page(  # noqa: PLR0913, PLR0917
     previous_clicks: int | None,
     next_clicks: int | None,
     _page_clicks: list[int | None],
+    unit: str,
     current_page: object,
     previous_disabled: bool,
     next_disabled: bool,
@@ -421,4 +452,5 @@ def update_measurement_page(  # noqa: PLR0913, PLR0917
         sort_value,
         current_page,
         triggered_id,
+        unit=unit,
     )

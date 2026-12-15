@@ -181,7 +181,7 @@ def test_details_follow_selected_scenario():
             0,
             "scenario-selector",
         )
-        prepare.assert_called_once_with(1)
+        prepare.assert_called_once_with(1, "V")
 
     assert page == 0
     assert status == "1 record"
@@ -802,7 +802,16 @@ def test_blocked_navigation_does_not_prepare_overview(
 
         with pytest.raises(PreventUpdate):
             update_measurement_page(
-                0, "network", "largest", 1, 1, [], 0, previous_disabled=previous_disabled, next_disabled=next_disabled
+                0,
+                "network",
+                "largest",
+                1,
+                1,
+                [],
+                "V",
+                0,
+                previous_disabled=previous_disabled,
+                next_disabled=next_disabled,
             )
 
         prepare.assert_not_called()
@@ -835,10 +844,10 @@ def test_data_change_resets_page_despite_navigation(
         }
 
         details, page, status, previous, following, controls = update_measurement_page(
-            0, "network", "largest", 1, 1, [], 2, previous_disabled=False, next_disabled=True
+            0, "network", "largest", 1, 1, [], "V", 2, previous_disabled=False, next_disabled=True
         )
 
-        prepare.assert_called_once_with(0)
+        prepare.assert_called_once_with(0, "V")
 
     assert isinstance(details, html.Div)
     assert page == 0
@@ -872,7 +881,7 @@ def test_numbered_page_direct_navigation():
         context.triggered_prop_ids = {'{"page":2,"type":"f13-agreement-page-number"}.n_clicks': button}
         context.triggered = [{"value": 1}]
         details, page, status, previous, following, controls = update_measurement_page(
-            0, "network", "largest", 0, 0, [0, 0, 1], 0, previous_disabled=True, next_disabled=False
+            0, "network", "largest", 0, 0, [0, 0, 1], "V", 0, previous_disabled=True, next_disabled=False
         )
     assert page == 2
     assert status == "12 records"
@@ -919,6 +928,6 @@ def test_numbered_page_initial_event_does_not_prepare():
         context.triggered = [{"value": 0}]
         with pytest.raises(PreventUpdate):
             update_measurement_page(
-                0, "network", "largest", 0, 0, [0, 0, 0], 0, previous_disabled=True, next_disabled=False
+                0, "network", "largest", 0, 0, [0, 0, 0], "V", 0, previous_disabled=True, next_disabled=False
             )
         prepare.assert_not_called()

@@ -38,13 +38,14 @@ class MeasurementIdentity:
     component_id: int
     quantity: str
     unit: str
+    location: str | None = None
 
 
 @dataclass(frozen=True)
 class AgreementRecord:  # pylint: disable=too-many-instance-attributes
     """A measurement and estimate for one scenario.
 
-    The ten fields are the stable record schema used by agreement grouping.
+    Location distinguishes the two terminals of the same measured object.
     """
 
     scenario_index: int
@@ -57,6 +58,7 @@ class AgreementRecord:  # pylint: disable=too-many-instance-attributes
     feeder_id: int | None
     status: MeasurementStatus
     feeder_status: FeederStatus
+    location: str | None = None
 
     @property
     def absolute_discrepancy(self) -> float | None:
@@ -222,6 +224,7 @@ def make_agreement_record(
         feeder_id=feeder_id,
         status=status,
         feeder_status=feeder_status,
+        location=identity.location,
     )
 
 
