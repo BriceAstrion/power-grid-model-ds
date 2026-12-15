@@ -447,7 +447,7 @@ def test_electrical_quantity_change_preserves_dragged_node():
     }
 
     # F01: The legend must identify the selected electrical quantity.
-    assert legend.children[0].children == ("Voltage magnitude (p.u.) - Scenario 1")
+    assert legend.children[0].children == ("Voltage magnitude (p.u.) · Scenario 1")
 
     # F04: Updating the graph must not modify the parsed topology.
     assert parsed_elements == original_elements
