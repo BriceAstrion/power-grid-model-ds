@@ -8,8 +8,8 @@
     const whole = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
     const small = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 3 });
     const precisionFormats = new Map();
-    function formatter(value, digits) {
-        if (!digits) return Math.abs(value) >= 10000 ? whole : Math.abs(value) < 0.01 ? small : regular;
+    function formatter(value, digits, wholeThreshold) {
+        if (!digits) return Math.abs(value) >= wholeThreshold ? whole : Math.abs(value) < 0.01 ? small : regular;
         if (!precisionFormats.has(digits)) {
             precisionFormats.set(digits, new Intl.NumberFormat("en-US", { maximumSignificantDigits: digits }));
         }
@@ -22,7 +22,7 @@
         const low = Number(bar.dataset.low);
         const high = Number(bar.dataset.high);
         const value = low + (high - low) * position;
-        const format = formatter(value, Number(bar.dataset.precision));
+        const format = formatter(value, Number(bar.dataset.precision), Number(bar.dataset.wholeThreshold));
         const text = (format.format(value) + " " + bar.dataset.unit).trim();
         bar.style.setProperty("--scale-point", position * 100 + "%");
         bar.style.setProperty("--scale-width", bar.clientWidth + "px");

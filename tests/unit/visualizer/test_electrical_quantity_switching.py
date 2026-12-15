@@ -93,3 +93,31 @@ def test_missing_value_is_grey():
     assert "electrical_value" not in elements[1]["data"]
     assert elements[1]["data"]["electrical_color"] == "#9CA3AF"
     assert legend.children[1].children[2].children[1].children == "1"
+
+
+def test_hidden_appliance_power_sensor():
+    elements = _elements()
+    group = "sym_power_sensor"
+    elements["1"]["data"]["selection_only_sensors"] = [7]
+    elements["1"]["data"]["associated_ids"][group] = [7]
+    elements["3"] = {"data": {"id": "3", "group": "source", "associated_ids": {group: [7]}}}
+    output = {ComponentType.sym_power_sensor: np.array([[(7, 42.0)]], dtype=[("id", "i4"), ("p_residual", "f8")])}
+    with patch(
+        "power_grid_model_ds._core.visualizer.callbacks.config.server_state.get_output_data", return_value=output
+    ):
+
+        def legend(show):
+            return update_appliances(
+                show_appliances=show,
+                component=group,
+                quantity="p_residual",
+                scenario_number=1,
+                parsed_elements=elements,
+            )[1]
+
+        assert "Show appliances" in str(legend(show=False))
+        assert "42" in str(legend(show=True))
+        elements["4"] = {
+            "data": {"id": "4", "group": "line", "associated_ids": {group: [8]}, "power_terminals": {"from": [8]}}
+        }
+        assert "Show appliances" not in str(legend(show=False))

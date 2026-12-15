@@ -350,6 +350,17 @@ def _electrical_display(elements, component, quantity, scenario_number, *, mode=
 
     values = _scenario_values(output_data, component, quantity, scenario_number)
     colored_elements, summary = apply_electrical_colors(elements, component, values, quantity, mode=mode)
+    if component.endswith("power_sensor") and summary["minimum"] is None and not summary["missing_count"]:
+        # Appliance sensors remain selectable through their nodes when the appliance is hidden.
+        hidden = any(
+            data.get("group") == "node"
+            and set(data.get("selection_only_sensors", ())).intersection(
+                data.get("associated_ids", {}).get(component, ())
+            )
+            for data in (element["data"] for element in elements)
+        )
+        if hidden:
+            return colored_elements, "Power sensors are hidden. Enable Show appliances in Config to inspect them."
     _format_terminal_values(colored_elements, quantity, display_unit)
     return colored_elements, build_electrical_legend(
         mode=mode,
