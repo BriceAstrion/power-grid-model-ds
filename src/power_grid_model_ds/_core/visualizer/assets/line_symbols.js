@@ -52,6 +52,7 @@
         line.setAttribute("stroke-width", width);
 
         svg.appendChild(line);
+        return line;
     }
 
     function drawLine(svg, edge, cy, color) {
@@ -98,16 +99,26 @@
             targetRadius ** 2 - offset ** 2
         );
 
-        for (const side of [-1, 1]) {
-            createStroke(
+        // Looking from source to target, the negative screen normal points left.
+        // A single measured end colours both strokes, but remains one reading.
+        const fromColor = edge.hasClass("terminal-from") ? edge.data("from_color") : null;
+        const toColor = edge.hasClass("terminal-to") ? edge.data("to_color") : null;
+        for (const [terminal, side] of [["from", -1], ["to", 1]]) {
+            const measured = edge.hasClass("terminal-" + terminal);
+            const strokeColor = terminal === "from" ? fromColor ?? toColor : toColor ?? fromColor;
+            const line = createStroke(
                 svg,
                 source.x + ux * sourceInset + nx * offset * side,
                 source.y + uy * sourceInset + ny * offset * side,
                 target.x - ux * targetInset + nx * offset * side,
                 target.y - uy * targetInset + ny * offset * side,
-                color,
+                strokeColor ?? color,
                 width
             );
+            line.dataset.branch = edge.id();
+            if (measured) {
+                line.dataset.terminal = terminal;
+            }
         }
     }
 
@@ -249,7 +260,7 @@
         cy.on("pan", clearPendingSelection);
 
         cy.on(
-            "pan zoom position add remove select unselect layoutstop",
+            "pan zoom position data class add remove select unselect layoutstop",
             scheduleUpdate
         );
         cy.on("tap", deselectOnBackgroundTap);
@@ -263,7 +274,7 @@
             cy.off("pan", clearPendingSelection);
 
             cy.off(
-                "pan zoom position add remove select unselect layoutstop",
+                "pan zoom position data class add remove select unselect layoutstop",
                 scheduleUpdate
             );
             cy.off("tap", deselectOnBackgroundTap);

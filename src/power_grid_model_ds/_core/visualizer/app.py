@@ -187,7 +187,16 @@ def _get_electrical_quantity_controls(
             "electrical-component-dropdown",
             dcc.Dropdown(
                 id="electrical-component-dropdown",
-                options=[{"label": name.replace("_", " ").title(), "value": name} for name in components],
+                options=[
+                    {
+                        "label": {
+                            "sym_power_sensor": "Symmetric Power Sensor",
+                            "sym_voltage_sensor": "Symmetric Voltage Sensor",
+                        }.get(name, name.replace("_", " ").title()),
+                        "value": name,
+                    }
+                    for name in components
+                ],
                 value=None,
                 placeholder="Select component",
                 clearable=True,
@@ -216,6 +225,18 @@ def _get_electrical_quantity_controls(
                 value=None,
                 placeholder="Scenario number",
                 disabled=scenario_count == 0,
+            ),
+        ),
+        (
+            "Display unit",
+            "electrical-unit",
+            dcc.Dropdown(
+                id="electrical-unit",
+                options=[],
+                placeholder="Select attribute first",
+                disabled=True,
+                clearable=False,
+                searchable=False,
             ),
         ),
     ]
@@ -268,12 +289,36 @@ def _get_electrical_quantity_controls(
             html.Div(controls, className="electrical-controls-grid"),
             dcc.Store(id="electrical-scenario-count", data=scenario_count),
             html.Div(
-                "",
-                id="electrical-quantity-legend",
-                className="electrical-quantity-legend",
-                role="status",
-                **cast(dict[str, Any], {"aria-live": "polite"}),
+                [
+                    html.Div(
+                        "",
+                        id="electrical-quantity-legend",
+                        className="electrical-quantity-legend",
+                        role="status",
+                        **cast(dict[str, Any], {"aria-live": "polite"}),
+                    ),
+                    html.Div(
+                        [
+                            html.Span("Colour by", id="residual-mode-label"),
+                            dcc.RadioItems(
+                                id="residual-mode",
+                                value="absolute",
+                                options=[
+                                    {"value": "absolute", "label": "Absolute value"},
+                                    {"value": "signed", "label": "Signed value"},
+                                ],
+                                className="residual-switch",
+                            ),
+                        ],
+                        id="residual-controls",
+                        hidden=True,
+                        role="group",
+                        **cast(dict[str, Any], {"aria-labelledby": "residual-mode-label"}),
+                    ),
+                ],
+                className="heatmap-summary",
             ),
+            html.Div(id="terminal-readings", role="status"),
         ],
         className="electrical-quantity-panel",
         **cast(dict[str, Any], {"aria-label": "Electrical quantity configuration"}),

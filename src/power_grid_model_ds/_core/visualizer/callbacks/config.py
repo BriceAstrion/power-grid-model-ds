@@ -5,15 +5,22 @@
 from copy import deepcopy
 from math import isclose
 
-from dash import Input, Output, State, callback
+from dash import Input, Output, State, callback, html
 from dash.exceptions import PreventUpdate
 from power_grid_model import ComponentType
 
 from power_grid_model_ds._core.visualizer import server_state
-from power_grid_model_ds._core.visualizer.electrical_quantity_legend import build_electrical_legend
+from power_grid_model_ds._core.visualizer.electrical_quantity_legend import (
+    QUANTITY_LABELS,
+    build_electrical_legend,
+    display_number,
+    display_options,
+    display_scale,
+)
 from power_grid_model_ds._core.visualizer.electrical_quantity_styling import (
     apply_electrical_colors,
     clear_electrical_colors,
+    supports_signed_scale,
 )
 from power_grid_model_ds._core.visualizer.electrical_quantity_utils import (
     extract_scenario_values,
@@ -213,7 +220,14 @@ def _apply_automatic_positions(display_elements, current_positions):
 def update_electrical_attributes(component, available_attributes):
     """Offer available scalar electrical quantities of the selected component."""
     attributes = (available_attributes or {}).get(component, [])
-    options = [{"label": name, "value": name} for name in attributes]
+    options = [
+        {
+            "label": name,
+            "title": QUANTITY_LABELS.get(name, (name, ""))[0],
+            "value": name,
+        }
+        for name in attributes
+    ]
     return options, None, not bool(options)
 
 
@@ -246,6 +260,55 @@ def update_scenario_warning(value, scenario_count):
     return ({"display": "none"} if message is None else {"display": "block"}), message or ""
 
 
+@callback(
+    Output("electrical-unit", "options"),
+    Output("electrical-unit", "value"),
+    Output("electrical-unit", "disabled"),
+    Input("electrical-quantity-dropdown", "value"),
+)
+def update_units(quantity):
+    """Reset incompatible units when the attribute changes."""
+    options = list(display_options(quantity))
+    if not options:
+        return (["Unitless"], "Unitless", True) if quantity else ([], None, True)
+    return [{"label": "Ratio" if unit == "ratio" else unit, "value": unit} for unit in options], options[0], False
+
+
+@callback(Output("residual-controls", "hidden"), Input("electrical-quantity-dropdown", "value"))
+def residual_controls(quantity):
+    """Show the scale choice for power and residuals."""
+    return not supports_signed_scale(quantity)
+
+
+def _scenario_values(output_data, component, quantity, scenario_number):
+    """Read the selected output or derive its uncertainty-relative value."""
+    component_type = ComponentType(component)
+    scenario_index = int(scenario_number) - 1
+    residual = DERIVED_QUANTITIES.get((component_type, quantity))
+    if residual is None:
+        values = extract_scenario_values(output_data, component_type, quantity, scenario_index)
+    else:
+        values = extract_uncertainty_relative_values(
+            server_state.get_grid(),
+            server_state.get_update_data(),
+            output_data,
+            (component_type, residual),
+            scenario_index,
+        )
+    return values
+
+
+def _format_terminal_values(colored_elements, quantity, display_unit):
+    """Use the same unit for selected terminals and the legend."""
+    unit, factor = display_scale(quantity, display_unit)
+    for element in colored_elements:
+        for side in ("from", "to"):
+            reading = element["data"].get(f"{side}_reading")
+            if reading:
+                number = display_number(reading.get("electrical_value"), factor)
+                reading["display"] = f"{number} {unit}".strip() if number != "N/A" else "Unavailable"
+
+
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def _prepare_appliance_elements(  # noqa: PLR0913, PLR0917
     show_appliances, node_scale, parsed_elements, current_elements, position_state, current_layout
@@ -269,7 +332,7 @@ def _prepare_appliance_elements(  # noqa: PLR0913, PLR0917
     return elements, new_position_state
 
 
-def _electrical_display(elements, component, quantity, scenario_number):
+def _electrical_display(elements, component, quantity, scenario_number, *, mode="absolute", display_unit=None):  # noqa: PLR0913  # pylint: disable=too-many-arguments
     """Apply scalar heatmap colours and return the corresponding legend."""
     if not component or not quantity or quantity == "none":
         return clear_electrical_colors(elements), ""
@@ -285,42 +348,36 @@ def _electrical_display(elements, component, quantity, scenario_number):
     if _scenario_validation_message(scenario_number, scenario_count) is not None:
         return clear_electrical_colors(elements), f"Enter a scenario between 1 and {scenario_count}."
 
-    component_type = ComponentType(component)
-    scenario_index = int(scenario_number) - 1
-    residual = DERIVED_QUANTITIES.get((component_type, quantity))
-    if residual is None:
-        values = extract_scenario_values(output_data, component_type, quantity, scenario_index)
-    else:
-        values = extract_uncertainty_relative_values(
-            server_state.get_grid(),
-            server_state.get_update_data(),
-            output_data,
-            (component_type, residual),
-            scenario_index,
-        )
-    colored_elements, summary = apply_electrical_colors(elements, component, values)
-    legend_content = build_electrical_legend(
-        scenario_index=scenario_index,
+    values = _scenario_values(output_data, component, quantity, scenario_number)
+    colored_elements, summary = apply_electrical_colors(elements, component, values, quantity, mode=mode)
+    _format_terminal_values(colored_elements, quantity, display_unit)
+    return colored_elements, build_electrical_legend(
+        mode=mode,
+        display_unit=display_unit,
+        scenario_index=int(scenario_number) - 1,
         summary=summary,
         quantity=quantity,
         component_group=component,
     )
-    return colored_elements, legend_content
 
 
 @callback(
     Output("cytoscape-graph", "elements"),
     Output("electrical-quantity-legend", "children"),
     Output("node-position-state-store", "data"),
-    Input("show-appliances-store", "data"),
-    Input("electrical-component-dropdown", "value"),
-    Input("electrical-quantity-dropdown", "value"),
-    Input("electrical-scenario-input", "value"),
-    Input("node-scale-input", "value"),
-    State("parsed-elements-store", "data"),
-    State("cytoscape-graph", "elements"),
-    State("node-position-state-store", "data"),
-    State("cytoscape-graph", "layout"),
+    inputs={
+        "show_appliances": Input("show-appliances-store", "data"),
+        "component": Input("electrical-component-dropdown", "value"),
+        "quantity": Input("electrical-quantity-dropdown", "value"),
+        "scenario_number": Input("electrical-scenario-input", "value"),
+        "node_scale": Input("node-scale-input", "value"),
+        "parsed_elements": State("parsed-elements-store", "data"),
+        "current_elements": State("cytoscape-graph", "elements"),
+        "position_state": State("node-position-state-store", "data"),
+        "current_layout": State("cytoscape-graph", "layout"),
+        "mode": Input("residual-mode", "value"),
+        "display_unit": Input("electrical-unit", "value"),
+    },
 )
 def update_appliances(  # pylint: disable=too-many-arguments,too-many-positional-arguments  # noqa: PLR0913, PLR0917
     show_appliances,
@@ -332,6 +389,9 @@ def update_appliances(  # pylint: disable=too-many-arguments,too-many-positional
     current_elements=None,
     position_state=None,
     current_layout=None,
+    *,
+    mode="absolute",
+    display_unit=None,
 ):
     """Compose integrated node positioning with the generic scalar heatmap."""
     if parsed_elements is None or node_scale is None or node_scale <= 0:
@@ -340,7 +400,9 @@ def update_appliances(  # pylint: disable=too-many-arguments,too-many-positional
     elements, new_position_state = _prepare_appliance_elements(
         show_appliances, node_scale, parsed_elements, current_elements, position_state, current_layout
     )
-    elements, legend_content = _electrical_display(elements, component, quantity, scenario_number)
+    elements, legend_content = _electrical_display(
+        elements, component, quantity, scenario_number, mode=mode, display_unit=display_unit
+    )
     if current_layout and current_layout.get("name") == LayoutOptions.PRESET.value:
         elements = prepare_transformer_rendering(elements)
         if show_appliances:
@@ -349,3 +411,49 @@ def update_appliances(  # pylint: disable=too-many-arguments,too-many-positional
             elements = prepare_source_rendering(elements)
 
     return elements, legend_content, new_position_state
+
+
+@callback(
+    Output("terminal-readings", "children"),
+    Input("cytoscape-graph", "selectedEdgeData"),
+    Input("cytoscape-graph", "elements"),
+)
+def selected_terminal_readings(selected, elements):
+    """Read fresh results when a selected edge survives a scenario change."""
+    selected_ids = {edge["id"] for edge in selected or []}
+    rows = []
+    for element in elements or []:
+        data = element["data"]
+        if data.get("id") not in selected_ids:
+            continue
+        ends = [
+            _terminal_detail(data, side, node)
+            for side, node in (("from", "source"), ("to", "target"))
+            if data.get(f"{side}_reading")
+        ]
+        if ends:
+            rows.append(
+                html.Div(
+                    [
+                        html.Strong(f"Branch {data['id']}"),
+                        html.Span("Signed readings", className="terminal-sensor"),
+                        *ends,
+                    ],
+                    className="branch-readings",
+                )
+            )
+    return rows
+
+
+def _terminal_detail(data, side, node):
+    """Match the swatch to the same branch end shown in the network."""
+    reading = data[f"{side}_reading"]
+    return html.Div(
+        [
+            html.Span(className="terminal-swatch", style={"backgroundColor": data[f"{side}_color"]}),
+            html.Span(f"{side.title()} node {data[node]}"),
+            html.Span(f"Sensor {reading['sensor']}", className="terminal-sensor"),
+            html.Strong(reading["display"]),
+        ],
+        className="terminal-detail",
+    )

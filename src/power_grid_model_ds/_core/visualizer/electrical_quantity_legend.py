@@ -4,14 +4,14 @@
 
 """Build the electrical quantity legend displayed above the graph."""
 
-from typing import Any, cast
+from math import degrees
 
 from dash import html
 
 from power_grid_model_ds._core.visualizer.electrical_quantity_styling import (
-    MISSING_COLOR,
-    RAINBOW_STOPS,
     SENSOR_GROUPS,
+    colour_scale,
+    supports_signed_scale,
 )
 
 # Electrical quantity labels and units follow the PGM output schema.
@@ -67,12 +67,150 @@ QUANTITY_LABELS = {
 }
 
 
+# Factors convert PGM output to display values. Colour mapping uses the raw data.
+POWER_PREFIXES = {"": 1.0, "k": 1e-3, "M": 1e-6}
+UNIT_FACTORS = {
+    unit: {prefix + unit: factor for prefix, factor in POWER_PREFIXES.items()} for unit in ("W", "var", "VA", "V")
+}
+UNIT_FACTORS.update(
+    {
+        "A": {"A": 1.0, "kA": 1e-3},
+        "rad": {"rad": 1.0, "°": degrees(1.0)},
+        "p.u.": {"p.u.": 1.0, "%": 100.0},
+        "ratio": {"ratio": 1.0, "%": 100.0},
+    }
+)
+
+
+def display_options(quantity: str) -> dict[str, float]:
+    """Only offer units compatible with the selected scalar output."""
+    unit = QUANTITY_LABELS.get(quantity, ("", ""))[1]
+    if quantity in {"loading", "loading_1", "loading_2", "loading_3"}:
+        unit = "ratio"
+    return UNIT_FACTORS.get(unit, {})
+
+
+def display_scale(quantity, requested):
+    """Choose one scale for all visible values, including negative residuals."""
+    options = display_options(quantity)
+    if requested in options:
+        return requested, options[requested]
+    native = QUANTITY_LABELS.get(quantity, ("", ""))[1]
+    return native, 1.0
+
+
+SMALL_VALUE = 0.01
+LARGE_VALUE = 1e4
+
+
+def display_number(value, factor):
+    """Keep small residuals visible even when the display unit is large."""
+    if value is None:
+        return "N/A"
+    scaled = value * factor
+    if 0 < abs(scaled) < SMALL_VALUE:
+        return f"{scaled:.3g}"
+    if abs(scaled) >= LARGE_VALUE:
+        return f"{scaled:,.0f}"
+    return f"{scaled:,.3f}".rstrip("0").rstrip(".")
+
+
 def _rgb_to_hex(color: tuple[int, int, int]) -> str:
     """Convert an RGB tuple to a CSS hexadecimal colour."""
     return f"#{color[0]:02X}{color[1]:02X}{color[2]:02X}"
 
 
-def build_electrical_legend(  # noqa: PLR0913  # pylint: disable=too-many-arguments
+def _tick_labels(lower, upper, factor):
+    """Increase precision only when neighbouring marks would look identical."""
+    ticks = [lower, *(lower + (upper - lower) * step / 4 for step in (1, 2, 3)), upper]
+    labels = [display_number(tick, factor) for tick in ticks]
+    if lower == upper or len(set(labels)) == len(ticks):
+        return labels, 0
+    for digits in range(5, 18):
+        labels = [f"{tick * factor:,.{digits}g}" for tick in ticks]
+        if len(set(labels)) == len(ticks):
+            return labels, digits
+    return labels, 17
+
+
+def _legend_values(quantity, display_unit, summary):
+    """Avoid identical rounded labels for distinct scale endpoints."""
+    minimum = summary.get("minimum")
+    maximum = summary.get("maximum")
+
+    unit, factor = display_scale(quantity, display_unit)
+    low = display_number(minimum, factor)
+    high = display_number(maximum, factor)
+    if display_unit is None and quantity == "loading":
+        low, high = (f"{value:.4f}" if value is not None else "N/A" for value in (minimum, maximum))
+    if minimum is not None and maximum is not None and minimum != maximum:
+        ticks, precision = _tick_labels(minimum, maximum, factor)
+        if precision:
+            low, high = ticks[0], ticks[-1]
+    return unit, low, high
+
+
+def _scale_bar(quantity, display_unit, summary, mode):
+    """Label the scale separately when zero extends beyond the observed values."""
+    lower, upper, stops = colour_scale(quantity, summary["minimum"], summary["maximum"], mode)
+    unit, factor = display_scale(quantity, display_unit)
+    if lower == upper:
+        return html.Span(f"One distinct value on this scale ({display_number(lower, factor)} {unit}).")
+    ticks, precision = _tick_labels(lower, upper, factor)
+    colours = ", ".join(_rgb_to_hex(stop) for stop in stops)
+    children = [
+        html.Div(
+            className="electrical-scale-bar",
+            role="img",
+            tabIndex=0,
+            **{
+                "aria-label": f"Colour scale from {ticks[0]} to {ticks[-1]} {unit}. Use arrow keys.",
+                "data-low": str(lower * factor),
+                "data-high": str(upper * factor),
+                "data-unit": unit,
+                "data-precision": str(precision),
+            },
+            style={"background": f"linear-gradient(to right, {colours})"},
+        )
+    ]
+    children.append(html.Div([html.Span(tick) for tick in ticks], className="electrical-scale-endpoints"))
+    if mode == "absolute" and supports_signed_scale(quantity):
+        width = display_number(upper - lower, factor)
+        children.append(
+            html.Div(
+                f"Range width {width} {unit} · Colours compare magnitudes within this scenario.",
+                className="scale-range-note",
+            )
+        )
+    return html.Div(children, className="heatmap-scale")
+
+
+def _scale_guidance(quantity, component_group, mode):
+    notes = []
+    if mode == "signed" and supports_signed_scale(quantity):
+        notes.append("Negative values run from orange to red. White marks zero and green marks positive values.")
+    else:
+        notes.append("Purple marks the minimum and red the maximum. A small difference can span the full scale.")
+    if quantity.endswith("_residual"):
+        notes.append("Residuals compare measured and calculated values. They do not measure branch loading or losses.")
+    if component_group.endswith("power_sensor"):
+        notes.append(
+            "With one measured end, both strokes show its colour. With two, look from From to To. "
+            "The left stroke shows From and the right shows To. "
+            "Select the branch to see signed readings."
+        )
+    if component_group in SENSOR_GROUPS:
+        notes.append("At each location the largest absolute available result is shown. Ties use the lowest sensor ID.")
+    notes.append("Grey indicates missing results. Colours alone do not establish whether a value is acceptable.")
+    return html.Details(
+        [
+            html.Summary([html.I(className="fas fa-chevron-right"), "How to read the scale"]),
+            html.P(" ".join(notes), className="electrical-legend-note"),
+        ]
+    )
+
+
+def build_electrical_legend(  # pylint: disable=too-many-arguments  # noqa: PLR0913
     scenario_index: int,
     minimum: float | None = None,
     maximum: float | None = None,
@@ -81,146 +219,48 @@ def build_electrical_legend(  # noqa: PLR0913  # pylint: disable=too-many-argume
     summary: dict[str, float | int | None] | None = None,
     quantity: str = "u_pu",
     component_group: str = "node",
+    display_unit: str | None = None,
+    mode: str = "absolute",
 ) -> html.Div:
     """Create a labelled legend for the selected electrical quantity."""
-    if summary is not None:
-        minimum = summary.get("minimum")
-        maximum = summary.get("maximum")
-        missing_count = int(summary.get("missing_count") or 0)
-
-    quantity_label, unit = QUANTITY_LABELS.get(quantity, (quantity, ""))
+    if summary is None:
+        summary = {"minimum": minimum, "maximum": maximum, "missing_count": missing_count}
+    missing_count = int(summary.get("missing_count") or 0)
+    quantity_label = QUANTITY_LABELS.get(quantity, (quantity, ""))[0]
+    unit, low, high = _legend_values(quantity, display_unit, summary)
     unit_suffix = f" ({unit})" if unit else ""
-    component_label = "nodes" if component_group == "node" else f"{component_group.replace('_', ' ')} elements"
 
-    has_values = minimum is not None and maximum is not None
-    has_range = has_values and minimum != maximum
+    content = [
+        html.H3(
+            f"{quantity_label}{unit_suffix} · Scenario {scenario_index + 1}",
+            className="electrical-legend-title",
+        ),
+        _statistics(low, high, missing_count),
+    ]
 
-    statistics = html.Div(
+    if low != "N/A" and high != "N/A":
+        content.append(_scale_bar(quantity, display_unit, summary, mode))
+    else:
+        content.append(html.Span("No values available for this selection."))
+    content.append(_scale_guidance(quantity, component_group, mode))
+
+    return html.Div(
+        content,
+        className="electrical-legend-content",
+    )
+
+
+def _statistics(low, high, missing_count):
+    return html.Div(
         [
             html.Div(
                 [
-                    html.Span("Minimum", className="electrical-stat-label"),
-                    html.Strong(f"{minimum:.4f}" if minimum is not None else "N/A", className="electrical-stat-value"),
+                    html.Span(label, className="electrical-stat-label"),
+                    html.Strong(value, className="electrical-stat-value"),
                 ],
                 className="electrical-stat",
-            ),
-            html.Div(
-                [
-                    html.Span("Maximum", className="electrical-stat-label"),
-                    html.Strong(f"{maximum:.4f}" if maximum is not None else "N/A", className="electrical-stat-value"),
-                ],
-                className="electrical-stat",
-            ),
-            html.Div(
-                [
-                    html.Span(f"Missing {component_label}", className="electrical-stat-label"),
-                    html.Strong(str(missing_count), className="electrical-stat-value"),
-                ],
-                className="electrical-stat",
-            ),
+            )
+            for label, value in (("Maximum", high), ("Minimum", low), ("Missing values", str(missing_count)))
         ],
         className="electrical-legend-statistics",
     )
-
-    content = [
-        html.H3(f"{quantity_label}{unit_suffix} - Scenario {scenario_index + 1}", className="electrical-legend-title"),
-        statistics,
-    ]
-
-    if has_range:
-        content.extend(
-            [
-                html.Div("Relative value colour scale", className="electrical-scale-title"),
-                html.Div(
-                    className="electrical-scale-bar",
-                    style={
-                        "background": (
-                            "linear-gradient(to right, "
-                            + ", ".join(
-                                f"{_rgb_to_hex(color)} {index * 100 / (len(RAINBOW_STOPS) - 1):.3f}%"
-                                for index, color in enumerate(RAINBOW_STOPS)
-                            )
-                            + ")"
-                        ),
-                    },
-                    role="img",
-                    **cast(
-                        dict[str, Any],
-                        {
-                            "aria-label": (
-                                f"Colour scale from {minimum:.4f} {unit} in purple to {maximum:.4f} {unit} in red."
-                            ),
-                        },
-                    ),
-                ),
-                html.Div(
-                    [html.Span(f"Low: {minimum:.4f} {unit}"), html.Span(f"High: {maximum:.4f} {unit}")],
-                    className="electrical-scale-endpoints",
-                ),
-            ]
-        )
-
-    elif has_values:
-        content.append(
-            html.P(
-                "All displayed values are equal. A single midpoint colour is used.", className="electrical-legend-note"
-            )
-        )
-
-    else:
-        content.append(
-            html.P(
-                f"No {quantity_label.lower()} values are available for the displayed {component_label}.",
-                className="electrical-legend-note",
-            )
-        )
-
-    if missing_count:
-        content.append(
-            html.Div(
-                [
-                    html.Span(
-                        className="electrical-missing-swatch",
-                        style={
-                            "backgroundColor": MISSING_COLOR,
-                        },
-                        **cast(
-                            dict[str, Any],
-                            {
-                                "aria-hidden": "true",
-                            },
-                        ),
-                    ),
-                    html.Span(f"Grey indicates missing values ({missing_count} {component_label})."),
-                ],
-                className="electrical-missing-description",
-            )
-        )
-
-    if quantity in {"u_residual_over_sigma", "p_residual_over_sigma", "q_residual_over_sigma"}:
-        content.append(
-            html.P(
-                "Absolute residual divided by measurement sigma (dimensionless). "
-                "Missing, invalid or non-finite ratios are excluded from the colour scale. "
-                "For multiple sensors, the largest finite ratio is displayed; ties use the lowest sensor ID. "
-                "Statistics describe displayed elements.",
-                className="electrical-legend-note",
-            )
-        )
-    elif component_group in SENSOR_GROUPS:
-        content.append(
-            html.P(
-                "For multiple sensor results on an element, the largest absolute residual is displayed with its sign. "
-                "Equal magnitudes use the lowest sensor ID. Statistics describe displayed elements.",
-                className="electrical-legend-note",
-            )
-        )
-
-    content.append(
-        html.P(
-            "Colours show relative values only; they do not establish whether an electrical value is acceptable.",
-            className="electrical-legend-note",
-        )
-    )
-
-    return html.Div(content, className="electrical-legend-content")
