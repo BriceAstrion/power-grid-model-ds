@@ -7,6 +7,41 @@
 import numpy as np
 from numpy.typing import NDArray
 
+from power_grid_model_ds._core.visualizer.measurement_comparison import (
+    MeasurementComparison,
+    VoltageComparison,
+)
+
+
+def get_uncertainty_relative_discrepancy(
+    comparison: VoltageComparison | MeasurementComparison,
+) -> NDArray[np.float64]:
+    """Calculate the absolute measurement discrepancy relative to sigma.
+
+    The result is aligned with the comparison scenario indices.
+
+    Scenarios with missing or non-finite measurement, estimate or sigma
+    return NaN. Zero sigma produces infinity for a non-zero discrepancy
+    and NaN when the discrepancy is also zero.
+    """
+    if comparison.sigma is None:
+        return np.full(
+            comparison.measured.shape,
+            np.nan,
+            dtype=np.float64,
+        )
+
+    measured = np.asarray(comparison.measured, dtype=np.float64)
+    estimated = np.asarray(comparison.estimated, dtype=np.float64)
+    sigma = np.asarray(comparison.sigma, dtype=np.float64)
+
+    if measured.shape != estimated.shape or measured.shape != sigma.shape:
+        raise ValueError("Measured, estimated and sigma arrays must have matching shapes")
+
+    with np.errstate(invalid="ignore", over="ignore"):
+        residual = measured - estimated
+    return calculate_uncertainty_relative_discrepancy(residual, sigma)
+
 
 def calculate_uncertainty_relative_discrepancy(
     residual: NDArray[np.float64], sigma: NDArray[np.float64] | None

@@ -21,7 +21,7 @@ def test_voltage_angle_legend_uses_radians():
 
     title = next(child for child in legend.children if isinstance(child, html.H3))
 
-    assert title.children == "Voltage angle (rad) - Scenario 2"
+    assert title.children == "Voltage angle (rad) · Scenario 2"
 
 
 def test_voltage_angle_uses_existing_node_colouring():

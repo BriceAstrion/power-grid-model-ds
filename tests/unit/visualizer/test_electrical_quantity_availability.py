@@ -8,7 +8,7 @@ import numpy as np
 from power_grid_model import ComponentType
 
 from power_grid_model_ds._core.visualizer.app import _get_electrical_quantity_controls
-from power_grid_model_ds._core.visualizer.callbacks.config import update_scenario_warning
+from power_grid_model_ds._core.visualizer.callbacks.config import update_electrical_attributes, update_scenario_warning
 from power_grid_model_ds._core.visualizer.electrical_quantity_utils import get_available_scalar_attributes
 
 
@@ -80,4 +80,19 @@ def test_valid_scenario_hides_warning():
 
 def test_default_legend_is_empty():
     panel = _get_electrical_quantity_controls(4, {"node": ["u_pu"]})
-    assert panel.children[3].children == ""
+    assert panel["electrical-quantity-legend"].children == ""
+
+
+def test_dropdowns_preserve_model_names():
+    attributes = {
+        "sym_load": ["p", "q"],
+        "sym_power_sensor": ["p_residual"],
+        "sym_voltage_sensor": ["u_residual"],
+        "sym_current_sensor": ["i_residual"],
+    }
+    panel = _get_electrical_quantity_controls(2, attributes)
+    labels = [item["label"] for item in panel["electrical-component-dropdown"].options]
+    assert labels == ["Sym Current Sensor", "Sym Load", "Symmetric Power Sensor", "Symmetric Voltage Sensor"]
+    for component, names in attributes.items():
+        options, _, _ = update_electrical_attributes(component, attributes)
+        assert [item["label"] for item in options] == names

@@ -45,7 +45,7 @@ def test_derived_heatmap(monkeypatch, group, residual, sigma_attribute):
         }
     }
     for scenario, expected in [(1, 3.0), (2, 5.0)]:
-        elements, legend = update_appliances(
+        elements, legend, _ = update_appliances(
             show_appliances=True,
             component=group.value,
             quantity=derived,
@@ -54,11 +54,11 @@ def test_derived_heatmap(monkeypatch, group, residual, sigma_attribute):
         )
         assert elements[0]["data"]["electrical_value"] == expected
         assert "discrepancy / sigma" in legend.children[0].children
-    elements, _ = update_appliances(
+    elements, _, _ = update_appliances(
         show_appliances=True, component=group.value, quantity=residual, scenario_number=1, parsed_elements=parsed
     )
     assert elements[0]["data"]["electrical_value"] == -6.0
-    elements, legend = update_appliances(
+    elements, legend, _ = update_appliances(
         show_appliances=True, component=group.value, quantity=None, scenario_number=1, parsed_elements=parsed
     )
     assert elements == list(parsed.values())
