@@ -25,14 +25,21 @@ ELECTRICAL_HEATMAP_CLASS = "electrical-heatmap"
 # Continuous rainbow-style scale: purple -> blue -> cyan -> green -> yellow -> orange -> red.
 RAINBOW_STOPS = (
     (106, 13, 173),
-    (59, 40, 204),
-    (24, 91, 219),
-    (0, 170, 232),
-    (0, 206, 181),
-    (45, 190, 85),
-    (162, 218, 35),
-    (255, 230, 0),
-    (255, 147, 0),
+    (83, 49, 201),
+    (49, 81, 212),
+    (16, 123, 224),
+    (0, 164, 221),
+    (0, 187, 200),
+    (0, 194, 172),
+    (8, 196, 151),
+    (22, 198, 133),
+    (91, 202, 81),
+    (166, 214, 45),
+    (222, 222, 32),
+    (255, 207, 27),
+    (255, 162, 19),
+    (255, 104, 24),
+    (248, 54, 25),
     (220, 38, 38),
 )
 
@@ -40,20 +47,57 @@ LOW_COLOR = RAINBOW_STOPS[0]
 HIGH_COLOR = RAINBOW_STOPS[-1]
 
 
-def _interpolate_color(value: float, minimum: float, maximum: float) -> str:
+# Equal steps on either side of zero keep opposite signs comparable.
+SIGNED_STOPS = (
+    (145, 0, 25),
+    (187, 24, 43),
+    (226, 66, 34),
+    (249, 126, 35),
+    (255, 203, 147),
+    (255, 255, 255),
+    (165, 226, 182),
+    (87, 190, 130),
+    (31, 154, 91),
+    (0, 120, 67),
+    (0, 89, 49),
+)
+
+
+POWER_ATTRIBUTES = frozenset(
+    f"{quantity}{suffix}" for quantity in ("p", "q") for suffix in ("", "_from", "_to", "_1", "_2", "_3")
+)
+
+
+def supports_signed_scale(quantity: str | None) -> bool:
+    """Offer sign-aware colouring only for power and residuals."""
+    return bool(quantity and (quantity in POWER_ATTRIBUTES or quantity.endswith("_residual")))
+
+
+def colour_scale(quantity, minimum, maximum, mode):
+    """Use the same bounds and colours on the network and in its legend."""
+    if mode == "signed" and supports_signed_scale(quantity):
+        limit = max(abs(minimum), abs(maximum))
+        return -limit, limit, SIGNED_STOPS
+    return minimum, maximum, RAINBOW_STOPS
+
+
+def _interpolate_color(value: float, minimum: float, maximum: float, stops=RAINBOW_STOPS) -> str:
     """Interpolate a colour over the selected value range."""
     fraction = 0.5 if minimum == maximum else (value - minimum) / (maximum - minimum)
     fraction = max(0.0, min(1.0, fraction))
 
-    position = fraction * (len(RAINBOW_STOPS) - 1)
-    lower_index = min(int(position), len(RAINBOW_STOPS) - 2)
+    position = fraction * (len(stops) - 1)
+    lower_index = min(int(position), len(stops) - 2)
     local_fraction = position - lower_index
 
-    low = RAINBOW_STOPS[lower_index]
-    high = RAINBOW_STOPS[lower_index + 1]
+    low = stops[lower_index]
+    high = stops[lower_index + 1]
 
     channels = [round(a + (b - a) * local_fraction) for a, b in zip(low, high, strict=True)]
 
+    # Very small non-zero residuals can round to white in 8-bit RGB.
+    if stops is SIGNED_STOPS and value and channels == [255, 255, 255]:
+        return "#FFF1EF" if value < 0 else "#EDFFF2"
     return f"#{channels[0]:02X}{channels[1]:02X}{channels[2]:02X}"
 
 
@@ -61,6 +105,9 @@ def _remove_electrical_styling(element: dict[str, Any]) -> None:
     """Remove electrical data and its styling class from an element."""
     data = element.get("data", {})
 
+    for side in ("from", "to"):
+        data.pop(f"{side}_color", None)
+        data.pop(f"{side}_reading", None)
     data.pop("electrical_value", None)
     data.pop("electrical_color", None)
 
@@ -80,10 +127,38 @@ def _enable_electrical_styling(element: dict[str, Any]) -> None:
     element["classes"] = " ".join(classes)
 
 
+def _terminal_readings(data, group, values):
+    """Select a residual per instrumented end, preserving the sensor ID and sign."""
+    sensors = data["associated_ids"].get(group, [])
+    for side, ids in data["power_terminals"].items():
+        candidates = set(ids).intersection(sensors)
+        if candidates:
+            valid = candidates.intersection(values)
+            sensor = max(valid, key=lambda key: (abs(values[key]), -key)) if valid else min(candidates)
+            yield side, sensor, values.get(sensor)
+
+
+def _collect_terminals(data, group, matched_elements, terminals, values):
+    """Count unavailable instrumented terminals separately."""
+    missing_count = 0
+    for side, sensor, value in _terminal_readings(data, group, values):
+        reading = {"sensor": sensor, "electrical_color": MISSING_COLOR}
+        data[f"{side}_reading"] = reading
+        terminals.append((data, side, reading))
+        if value is None:
+            missing_count += 1
+        else:
+            matched_elements.append((reading, value))
+    return missing_count
+
+
 def apply_electrical_colors(
     elements: Sequence[dict[str, Any]],
     component_group: str,
     values: Mapping[int, float],
+    quantity: str = "",
+    *,
+    mode: str = "absolute",
 ) -> tuple[list[dict[str, Any]], dict[str, float | int | None]]:
     """Add electrical display data to matching Cytoscape elements.
 
@@ -96,15 +171,20 @@ def apply_electrical_colors(
     matched_elements: list[tuple[dict[str, Any], float]] = []
     missing_count = 0
 
-    is_sensor = component_group in SENSOR_GROUPS
+    terminals: list[tuple[dict[str, Any], str, dict[str, Any]]] = []
 
     for element in updated_elements:
         _remove_electrical_styling(element)
 
         data = element.get("data", {})
 
+        if component_group.endswith("power_sensor") and data.get("power_terminals"):
+            missing_count += _collect_terminals(data, component_group, matched_elements, terminals, values)
+            continue
+
         associated_ids = data.get("associated_ids", {}).get(component_group, [])
-        if is_sensor:
+        if component_group in SENSOR_GROUPS:
+            associated_ids = [key for key in associated_ids if key not in data.get("selection_only_sensors", [])]
             if not associated_ids:
                 continue
         elif data.get("group") != component_group:
@@ -112,7 +192,7 @@ def apply_electrical_colors(
 
         matching_ids = [component_id for component_id in associated_ids if component_id in values]
 
-        if not is_sensor and len(matching_ids) > 1:
+        if component_group not in SENSOR_GROUPS and len(matching_ids) > 1:
             raise ValueError("A visual element maps to multiple electrical values.")
 
         _enable_electrical_styling(element)
@@ -125,21 +205,12 @@ def apply_electrical_colors(
         selected_id = max(matching_ids, key=lambda component_id: (abs(values[component_id]), -component_id))
         matched_elements.append((data, values[selected_id]))
 
-    minimum = min((value for _, value in matched_elements), default=None)
-    maximum = max((value for _, value in matched_elements), default=None)
-
-    if minimum is not None and maximum is not None:
-        for data, value in matched_elements:
-            data["electrical_value"] = value
-            data["electrical_color"] = _interpolate_color(
-                value,
-                minimum,
-                maximum,
-            )
+    bounds = _colour_range(matched_elements, quantity, mode)
+    _set_terminal_colors(terminals)
 
     return updated_elements, {
-        "minimum": minimum,
-        "maximum": maximum,
+        "minimum": bounds[0],
+        "maximum": bounds[1],
         "missing_count": missing_count,
     }
 
@@ -154,3 +225,24 @@ def clear_electrical_colors(
         _remove_electrical_styling(element)
 
     return updated_elements
+
+
+def _colour_range(matched_elements, quantity, mode):
+    """Use one colour scale for component and terminal results."""
+    # Compute magnitudes before taking extrema. The smallest magnitude can be an interior reading.
+    absolute = mode == "absolute" and supports_signed_scale(quantity)
+    mapped = [abs(value) if absolute else value for _, value in matched_elements]
+    minimum = min(mapped, default=None)
+    maximum = max(mapped, default=None)
+    if minimum is not None and maximum is not None:
+        lower, upper, stops = colour_scale(quantity, minimum, maximum, mode)
+        for (data, original), mapped_value in zip(matched_elements, mapped, strict=True):
+            data["electrical_value"] = original
+            data["electrical_color"] = _interpolate_color(mapped_value, lower, upper, stops)
+    return minimum, maximum
+
+
+def _set_terminal_colors(terminals):
+    """Cytoscape reads the marker colour directly from the edge."""
+    for data, side, reading in terminals:
+        data[f"{side}_color"] = reading.pop("electrical_color")

@@ -2,15 +2,22 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-from dash import Input, Output, State, callback
+from dash import Input, Output, State, callback, html
 from dash.exceptions import PreventUpdate
 from power_grid_model import ComponentType
 
 from power_grid_model_ds._core.visualizer import server_state
-from power_grid_model_ds._core.visualizer.electrical_quantity_legend import build_electrical_legend
+from power_grid_model_ds._core.visualizer.electrical_quantity_legend import (
+    QUANTITY_LABELS,
+    build_electrical_legend,
+    display_number,
+    display_options,
+    display_scale,
+)
 from power_grid_model_ds._core.visualizer.electrical_quantity_styling import (
     apply_electrical_colors,
     clear_electrical_colors,
+    supports_signed_scale,
 )
 from power_grid_model_ds._core.visualizer.electrical_quantity_utils import (
     extract_scenario_values,
@@ -137,7 +144,14 @@ def update_appliance_visibility(show_appliances):
 def update_electrical_attributes(component, available_attributes):
     """Offer available scalar electrical quantities of the selected component."""
     attributes = (available_attributes or {}).get(component, [])
-    options = [{"label": name, "value": name} for name in attributes]
+    options = [
+        {
+            "label": name,
+            "title": QUANTITY_LABELS.get(name, (name, ""))[0],
+            "value": name,
+        }
+        for name in attributes
+    ]
     return options, None, not bool(options)
 
 
@@ -171,15 +185,69 @@ def update_scenario_warning(value, scenario_count):
 
 
 @callback(
-    Output("cytoscape-graph", "elements"),
-    Output("electrical-quantity-legend", "children"),
-    Input("show-appliances-store", "data"),
-    Input("electrical-component-dropdown", "value"),
+    Output("electrical-unit", "options"),
+    Output("electrical-unit", "value"),
+    Output("electrical-unit", "disabled"),
     Input("electrical-quantity-dropdown", "value"),
-    Input("electrical-scenario-input", "value"),
-    State("parsed-elements-store", "data"),
 )
-def update_appliances(show_appliances, component, quantity, scenario_number, parsed_elements):
+def update_units(quantity):
+    """Reset incompatible units when the attribute changes."""
+    options = list(display_options(quantity))
+    if not options:
+        return (["Unitless"], "Unitless", True) if quantity else ([], None, True)
+    return [{"label": "Ratio" if unit == "ratio" else unit, "value": unit} for unit in options], options[0], False
+
+
+@callback(Output("residual-controls", "hidden"), Input("electrical-quantity-dropdown", "value"))
+def residual_controls(quantity):
+    """Show the scale choice for power and residuals."""
+    return not supports_signed_scale(quantity)
+
+
+def _scenario_values(output_data, component, quantity, scenario_number):
+    """Read the selected output or derive its uncertainty-relative value."""
+    component_type = ComponentType(component)
+    scenario_index = int(scenario_number) - 1
+    residual = DERIVED_QUANTITIES.get((component_type, quantity))
+    if residual is None:
+        values = extract_scenario_values(output_data, component_type, quantity, scenario_index)
+    else:
+        values = extract_uncertainty_relative_values(
+            server_state.get_grid(),
+            server_state.get_update_data(),
+            output_data,
+            (component_type, residual),
+            scenario_index,
+        )
+    return values
+
+
+def _format_terminal_values(colored_elements, quantity, display_unit):
+    """Use the same unit for selected terminals and the legend."""
+    unit, factor = display_scale(quantity, display_unit)
+    for element in colored_elements:
+        for side in ("from", "to"):
+            reading = element["data"].get(f"{side}_reading")
+            if reading:
+                number = display_number(reading.get("electrical_value"), factor)
+                reading["display"] = f"{number} {unit}".strip() if number != "N/A" else "Unavailable"
+
+
+@callback(
+    output=[Output("cytoscape-graph", "elements"), Output("electrical-quantity-legend", "children")],
+    inputs={
+        "show_appliances": Input("show-appliances-store", "data"),
+        "component": Input("electrical-component-dropdown", "value"),
+        "quantity": Input("electrical-quantity-dropdown", "value"),
+        "scenario_number": Input("electrical-scenario-input", "value"),
+        "mode": Input("residual-mode", "value"),
+        "display_unit": Input("electrical-unit", "value"),
+        "parsed_elements": State("parsed-elements-store", "data"),
+    },
+)
+def update_appliances(  # pylint: disable=too-many-arguments  # noqa: PLR0913
+    show_appliances, component, quantity, scenario_number, parsed_elements, *, display_unit=None, mode="absolute"
+):
     """Colour a selected component's electrical quantity for a one-based scenario."""
     if parsed_elements is None:
         raise PreventUpdate
@@ -198,24 +266,60 @@ def update_appliances(show_appliances, component, quantity, scenario_number, par
     if _scenario_validation_message(scenario_number, scenario_count) is not None:
         return clear_electrical_colors(elements), f"Enter a scenario between 1 and {scenario_count}."
 
-    component_type = ComponentType(component)
-    scenario_index = int(scenario_number) - 1
-    residual = DERIVED_QUANTITIES.get((component_type, quantity))
-    if residual is None:
-        values = extract_scenario_values(output_data, component_type, quantity, scenario_index)
-    else:
-        values = extract_uncertainty_relative_values(
-            server_state.get_grid(),
-            server_state.get_update_data(),
-            output_data,
-            (component_type, residual),
-            scenario_index,
-        )
-    colored_elements, summary = apply_electrical_colors(elements, component, values)
-    legend_content = build_electrical_legend(
-        scenario_index=scenario_index,
+    values = _scenario_values(output_data, component, quantity, scenario_number)
+    colored_elements, summary = apply_electrical_colors(elements, component, values, quantity, mode=mode)
+    _format_terminal_values(colored_elements, quantity, display_unit)
+    return colored_elements, build_electrical_legend(
+        mode=mode,
+        display_unit=display_unit,
+        scenario_index=int(scenario_number) - 1,
         summary=summary,
         quantity=quantity,
         component_group=component,
     )
-    return colored_elements, legend_content
+
+
+@callback(
+    Output("terminal-readings", "children"),
+    Input("cytoscape-graph", "selectedEdgeData"),
+    Input("cytoscape-graph", "elements"),
+)
+def selected_terminal_readings(selected, elements):
+    """Read fresh results when a selected edge survives a scenario change."""
+    selected_ids = {edge["id"] for edge in selected or []}
+    rows = []
+    for element in elements or []:
+        data = element["data"]
+        if data.get("id") not in selected_ids:
+            continue
+        ends = [
+            _terminal_detail(data, side, node)
+            for side, node in (("from", "source"), ("to", "target"))
+            if data.get(f"{side}_reading")
+        ]
+        if ends:
+            rows.append(
+                html.Div(
+                    [
+                        html.Strong(f"Branch {data['id']}"),
+                        html.Span("Signed readings", className="terminal-sensor"),
+                        *ends,
+                    ],
+                    className="branch-readings",
+                )
+            )
+    return rows
+
+
+def _terminal_detail(data, side, node):
+    """Match the swatch to the same branch end shown in the network."""
+    reading = data[f"{side}_reading"]
+    return html.Div(
+        [
+            html.Span(className="terminal-swatch", style={"backgroundColor": data[f"{side}_color"]}),
+            html.Span(f"{side.title()} node {data[node]}"),
+            html.Span(f"Sensor {reading['sensor']}", className="terminal-sensor"),
+            html.Strong(reading["display"]),
+        ],
+        className="terminal-detail",
+    )

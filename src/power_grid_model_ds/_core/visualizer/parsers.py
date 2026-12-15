@@ -235,7 +235,27 @@ def _parse_flow_sensors(
             raise ValueError(f"Unknown measured_terminal_type: {measured_terminal_type}")
 
         for id_str in mapping_id_strs:
-            append_component_list_parsed_elements(elements, power_sensor.id.item(), id_str, group.value)
+            sensor_id = power_sensor.id.item()
+            append_component_list_parsed_elements(elements, sensor_id, id_str, group.value)
+            # Keep the terminal before the selection table combines both ends.
+            if group in (ComponentType.sym_power_sensor, ComponentType.asym_power_sensor):
+                _map_power_sensor(
+                    elements[id_str]["data"], sensor_id, measured_terminal_type, id_str, measured_object_id_str
+                )
+
+
+def _map_power_sensor(data, sensor_id, terminal, element_id, object_id):
+    """Keep selection links separate from the physical location used for colouring."""
+    if terminal in _APPLIANCE_TERMINAL_TYPE and element_id != object_id:
+        data.setdefault("selection_only_sensors", []).append(sensor_id)
+    elif terminal in _BRANCH3_TERMINAL_TYPE:
+        winding = _BRANCH3_TERMINAL_TYPE.index(terminal)
+        if element_id != f"{object_id}_{winding}":
+            data.setdefault("selection_only_sensors", []).append(sensor_id)
+    elif terminal in (MeasuredTerminalType.branch_from, MeasuredTerminalType.branch_to):
+        side = "from" if terminal == MeasuredTerminalType.branch_from else "to"
+        ends = data.setdefault("power_terminals", {})
+        ends.setdefault(side, []).append(sensor_id)
 
 
 def _parse_voltage_sensors(

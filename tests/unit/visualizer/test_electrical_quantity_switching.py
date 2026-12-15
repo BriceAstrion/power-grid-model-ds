@@ -54,8 +54,8 @@ def test_quantity_switching_and_one_based_scenario():
         )
     assert [e["data"]["electrical_value"] for e in voltage] == [0.96, 1.04]
     assert [e["data"]["electrical_value"] for e in angle] == [-0.2, 0.25]
-    assert legend.children[0].children == "Voltage magnitude (p.u.) - Scenario 2"
-    assert angle_legend.children[0].children == "Voltage angle (rad) - Scenario 2"
+    assert legend.children[0].children == "Voltage magnitude (p.u.) · Scenario 2"
+    assert angle_legend.children[0].children == "Voltage angle (rad) · Scenario 2"
     assert {element["data"]["id"] for element in voltage} == {element["data"]["id"] for element in angle}
     assert parsed_elements == original_elements
     assert all("electrical_value" not in element["data"] for element in parsed_elements.values())

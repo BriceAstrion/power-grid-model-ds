@@ -244,6 +244,26 @@ DEFAULT_STYLESHEET = [
     _SELECTED_LINK_STYLE,
     _SELECTED_GENERIC_BRANCH_STYLE,
     _SELECTED_ASYM_LINE_STYLE,
+    # Keep the direction visible when either endpoint carries a reading.
+    {
+        "selector": "edge[from_color], edge[to_color]",
+        "style": {
+            "target-arrow-shape": "none",
+            "mid-target-arrow-shape": "triangle",
+            "mid-target-arrow-color": "#FFFFFF",
+            "arrow-scale": 1.4,
+        },
+    },
+    *[
+        {
+            "selector": f"edge[{side}_color]",
+            "style": {
+                f"{end}-arrow-color": f"data({side}_color)",
+                f"{end}-arrow-shape": "circle",
+            },
+        }
+        for side, end in (("from", "source"), ("to", "target"))
+    ],
     # Note: Keep the OPEN BRANCH styles last in list, otherwise they potentially get overridden.
     _OPEN_BRANCH_STYLE,
     _OPEN_FROM_SIDE_BRANCH_STYLE,
