@@ -2,13 +2,13 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Tests for scenario-specific F13 voltage agreement preparation."""
+"""Tests for scenario-specific F13 measurement agreement preparation."""
 
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from power_grid_model import ComponentType
+from power_grid_model import ComponentType, MeasuredTerminalType
 
 from power_grid_model_ds._core.model.constants import EMPTY_ID
 from power_grid_model_ds._core.visualizer import feeder_agreement_adapter as adapter
@@ -471,3 +471,49 @@ def test_duplicate_node_association_is_not_resolved_by_feeder_id():
     assert record.status is MeasurementStatus.UNMATCHED
     assert record.feeder_id is None
     assert record.estimated is None
+
+
+@pytest.mark.parametrize(("quantity", "unit", "expected"), [("p", "W", (11, -7)), ("q", "var", (5, -4))])
+def test_power_terminal_pairs_by_id_and_scenario(quantity, unit, expected):
+    """Match both ends independently and keep incomplete sensors out of the statistics."""
+    start, end = MeasuredTerminalType.branch_from.value, MeasuredTerminalType.branch_to.value
+    grid = SimpleNamespace(
+        node=np.rec.fromrecords([(1, 7), (2, 8)], names="id,feeder_branch_id"),
+        line=np.rec.fromrecords([(10, 1, 2, 7), (11, 2, 1, 8)], names="id,from_node,to_node,feeder_branch_id"),
+        sym_power_sensor=np.rec.fromrecords(
+            [
+                (101, 10, start, 10.0, 3.0),
+                (102, 10, end, -9.0, -3.0),
+                (103, 10, end, np.nan, np.nan),
+                (104, 11, start, 1.0, 2.0),
+                (105, 99, start, 1.0, 2.0),
+            ],
+            names="id,measured_object,measured_terminal_type,p_measured,q_measured",
+        ),
+    )
+    output = np.array(
+        [[(10, 0, 0, 0, 0)], [(10, 11, -7, 5, -4)]],
+        dtype=[("id", "i4"), ("p_from", "f8"), ("p_to", "f8"), ("q_from", "f8"), ("q_to", "f8")],
+    )
+    updates = np.array(
+        [[(102, 0, 0), (101, 0, 0)], [(102, -8, -5), (101, np.nan, np.nan)]],
+        dtype=[("id", "i4"), ("p_measured", "f8"), ("q_measured", "f8")],
+    )
+    overview = adapter.prepare_power_agreement_overview(
+        grid=grid,
+        update_data={ComponentType.sym_power_sensor: updates},
+        output_data={ComponentType.line: output},
+        scenario_index=1,
+        quantity=quantity,
+    )
+    first, second, missing, absent, unknown = overview.network.records
+    assert (first.estimated, second.estimated) == expected
+    assert first.location == "Line 10 · From node 1"
+    assert second.location == "Line 10 · To node 2"
+    assert first.unit == second.unit == unit
+    assert first.absolute_discrepancy == (1 if quantity == "p" else 2)
+    assert second.absolute_discrepancy == 1
+    assert overview.feeders[7].available_count == overview.network.available_count == 2
+    assert missing.status is MeasurementStatus.MISSING_MEASUREMENT
+    assert absent.status is MeasurementStatus.MISSING_ESTIMATE
+    assert unknown.status is MeasurementStatus.UNMATCHED

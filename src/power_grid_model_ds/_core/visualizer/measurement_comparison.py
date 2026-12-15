@@ -457,6 +457,15 @@ _SIGMA_ATTRIBUTES = {
 }
 
 
+def flow_sensor_target(terminal: MeasuredTerminalType, measured_attr: str) -> tuple[tuple[ComponentType, ...], str]:
+    """Share the terminal mapping between individual graphs and batch agreement."""
+    candidates = _FLOW_SENSOR_TERMINAL_COMPONENT_TYPES.get(terminal)
+    attributes = _FLOW_SENSOR_OUTPUT_ATTRIBUTES.get(measured_attr)
+    if candidates is None or attributes is None or terminal not in attributes:
+        raise ValueError(f"Unsupported terminal/attribute combination: {terminal}, {measured_attr}")
+    return candidates, attributes[terminal]
+
+
 def get_associated_sensor_data(
     grid: Grid, sensor_type: ComponentType, sensor_id: int, measured_attr: str
 ) -> tuple[ComponentType, str, int]:
@@ -490,17 +499,14 @@ def get_associated_sensor_data(
         return ComponentType.node, "u", component_id
 
     terminal = MeasuredTerminalType(int(sensor_array.measured_terminal_type[sensor_index]))
-    candidates = _FLOW_SENSOR_TERMINAL_COMPONENT_TYPES.get(terminal)
-    attributes = _FLOW_SENSOR_OUTPUT_ATTRIBUTES.get(measured_attr)
-    if candidates is None or attributes is None or terminal not in attributes:
-        raise ValueError(f"Unsupported terminal/attribute combination: {terminal}, {measured_attr}")
+    candidates, field = flow_sensor_target(terminal, measured_attr)
     for candidate in candidates:
         # Not every grid contains every possible component type.
         component_array = getattr(grid, candidate.value, None)
         if component_array is None:
             continue
         if np.any(component_array.id == component_id):
-            return candidate, attributes[terminal], component_id
+            return candidate, field, component_id
     raise ValueError(f"Measured component ID {component_id} was not found")
 
 

@@ -6,8 +6,10 @@
 
 from typing import Any, cast
 
+import dash_bootstrap_components as dbc
 from dash import dcc, html
 
+from power_grid_model_ds._core.visualizer.electrical_quantity_legend import display_scale
 from power_grid_model_ds._core.visualizer.feeder_agreement import (
     AgreementGroup,
     AgreementOverview,
@@ -19,6 +21,40 @@ from power_grid_model_ds._core.visualizer.feeder_agreement_selection import (
     build_page_window,
     paginate_measurements,
 )
+
+QUANTITY_ID = "agreement-quantity"
+UNIT_ID = "agreement-unit"
+AGREEMENT_UNITS = {"u": ("V", "kV"), "p": ("W", "kW", "MW"), "q": ("var", "kvar", "Mvar")}
+
+
+def agreement_controls():
+    """Keep the agreement selection separate from the network heatmap."""
+    return html.Div(
+        [
+            html.Div(
+                [
+                    html.Label("Electrical quantity", htmlFor=QUANTITY_ID),
+                    dbc.Select(
+                        id=QUANTITY_ID,
+                        value="u",
+                        options=[
+                            {"label": "Voltage magnitude", "value": "u"},
+                            {"label": "Active power", "value": "p"},
+                            {"label": "Reactive power", "value": "q"},
+                        ],
+                    ),
+                ]
+            ),
+            html.Div(
+                [
+                    html.Label("Display unit", htmlFor=UNIT_ID),
+                    dbc.Select(id=UNIT_ID, value="V", options=list(AGREEMENT_UNITS["u"])),
+                ]
+            ),
+        ],
+        className="agreement-quantity-controls",
+    )
+
 
 # Dash component IDs. Keep these stable for existing callbacks.
 PANEL_ID = "f13-agreement-panel"
@@ -256,11 +292,12 @@ def get_feeder_agreement_html() -> html.Section:
                     ),
                     html.Div(
                         [
+                            agreement_controls(),
                             html.Details(
                                 [
                                     html.Summary(
                                         [
-                                            html.Span("Voltage (V)"),
+                                            html.Span("How to read the differences"),
                                             html.I(
                                                 className="fas fa-info-circle",
                                                 **cast(
@@ -272,7 +309,7 @@ def get_feeder_agreement_html() -> html.Section:
                                         className="agreement-information-summary",
                                         **cast(
                                             dict[str, Any],
-                                            {"aria-label": "Voltage measurement information"},
+                                            {"aria-label": "Measurement agreement information"},
                                         ),
                                     ),
                                     html.P(
@@ -549,11 +586,12 @@ def _pair_count(available: int, total: int) -> html.Span:
     )
 
 
-def _summary_number(value: float | None) -> str:
+def _summary_number(value: float | None, factor: float = 1.0) -> str:
     """Format discrepancies without hiding small nonzero values."""
     if value is None:
         return "\u2014"
 
+    value *= factor
     if 0 < abs(value) < SUMMARY_DECIMAL_MIN or abs(value) >= SUMMARY_DECIMAL_MAX:
         mantissa, exponent = f"{value:.2e}".split("e")
         mantissa = mantissa.rstrip("0").rstrip(".")
@@ -563,11 +601,27 @@ def _summary_number(value: float | None) -> str:
     return formatted.rstrip("0").rstrip(".")
 
 
+def agreement_quantity(unit: str) -> str:
+    """Each selectable unit identifies one quantity, so callbacks see a consistent pair."""
+    for quantity, units in AGREEMENT_UNITS.items():
+        if unit in units:
+            return quantity
+    raise ValueError("Select a compatible display unit.")
+
+
+def agreement_factor(unit: str) -> float:
+    """Use the same unit conversions as the heatmap."""
+    quantity = agreement_quantity(unit)
+    return display_scale(quantity, unit)[1]
+
+
 def render_summary(
     overview: AgreementOverview,
     selection: str = "network",
+    unit: str = "V",
 ) -> html.Div:
-    """Display availability and descriptive voltage discrepancies."""
+    """Scale only the displayed values, leaving statistics and sorting in native units."""
+    factor = agreement_factor(unit)
     groups = [
         ("Entire network", "network", overview.network),
         *[(f"Feeder {feeder_id}", f"feeder:{feeder_id}", group) for feeder_id, group in overview.feeders.items()],
@@ -588,9 +642,9 @@ def render_summary(
                     disabled=scope == "unassigned" and not group.total_count,
                 ),
                 _pair_count(group.available_count, group.total_count),
-                _summary_number(statistics.minimum),
-                _summary_number(statistics.mean),
-                _summary_number(statistics.maximum),
+                _summary_number(statistics.minimum, factor),
+                _summary_number(statistics.mean, factor),
+                _summary_number(statistics.maximum, factor),
             ]
         )
 
@@ -625,26 +679,26 @@ def render_summary(
                 rows,
             ),
             html.P(
-                "Absolute difference |\u0394| (V). Pairs: available/total.",
+                f"Absolute difference |\u0394| ({unit}). Pairs: available/total.",
                 style=FOOTNOTE_STYLE.copy(),
             ),
         ]
     )
 
 
-def _number(value: float | None) -> str:
+def _number(value: float | None, factor: float) -> str:
     """Format an available number or show a missing-value marker."""
-    return "—" if value is None else f"{value:.6g}"
+    return "—" if value is None else f"{value * factor:.6g}"
 
 
-def _measurement_attributes(record: AgreementRecord) -> list[tuple[str, str]]:
+def _measurement_attributes(record: AgreementRecord, unit: str, factor: float) -> list[tuple[str, str]]:
     """Prepare attribute/value rows for a measurement."""
     return [
         ("Quantity", record.quantity),
-        ("Measured", _number(record.measured)),
-        ("Estimated", _number(record.estimated)),
-        ("Absolute difference", _number(record.absolute_discrepancy)),
-        ("Unit", record.unit),
+        ("Measured", _number(record.measured, factor)),
+        ("Estimated", _number(record.estimated, factor)),
+        ("Absolute difference", _number(record.absolute_discrepancy, factor)),
+        ("Unit", unit),
         ("Data status", record.status.value.replace("_", " ").capitalize()),
         (
             "Feeder ID",
@@ -656,12 +710,16 @@ def _measurement_attributes(record: AgreementRecord) -> list[tuple[str, str]]:
 
 def _measurement_card(
     record: AgreementRecord,
+    unit: str | None = None,
 ) -> html.Details:
     """Render an expandable measurement with a visible summary."""
-    attributes = _measurement_attributes(record)
+    unit = unit or record.unit
+    factor = agreement_factor(unit)
+    attributes = _measurement_attributes(record, unit, factor)
+    location = record.location or f"Node {record.component_id}"
 
     difference = record.absolute_discrepancy
-    difference_label = "Unavailable" if difference is None else f"{_summary_number(difference)} {record.unit}"
+    difference_label = "Unavailable" if difference is None else f"{_summary_number(difference, factor)} {unit}"
 
     status = record.status.value.replace("_", " ").capitalize()
 
@@ -676,7 +734,7 @@ def _measurement_card(
                                 className="agreement-measurement-title",
                             ),
                             html.Span(
-                                f"Node {record.component_id} \u00b7 {status}",
+                                f"{location} · {status}",
                                 className="agreement-measurement-status",
                             ),
                         ],
@@ -739,10 +797,11 @@ def _measurement_card(
 
 def render_measurement_page(
     page: MeasurementPage,
+    unit: str | None = None,
 ) -> html.Div:
     """Render prepared measurement records without sorting again."""
     return html.Div(
-        [_measurement_card(record) for record in page.records],
+        [_measurement_card(record, unit) for record in page.records],
         style=DETAILS_CONTAINER_STYLE.copy(),
     )
 

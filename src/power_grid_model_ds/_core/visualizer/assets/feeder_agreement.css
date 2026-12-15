@@ -709,3 +709,51 @@
 #f13-agreement-panel .agreement-pair-count > span {
     flex: 0 0 auto;
 }
+
+/* Wrap according to the available panel width, including when zoomed. */
+#f13-agreement-panel .agreement-quantity-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    margin-bottom: 0.5rem;
+}
+
+#f13-agreement-panel .agreement-quantity-controls > div {
+    flex: 1 1 6rem;
+    min-width: 0;
+}
+
+#f13-agreement-panel .agreement-quantity-controls > div:first-child {
+    flex: 2 1 11rem;
+}
+
+#f13-agreement-panel .agreement-quantity-controls label,
+#f13-agreement-panel .agreement-sort-label {
+    display: block;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.4;
+}
+
+#f13-agreement-panel .agreement-quantity-controls label {
+    margin-bottom: 0.25rem;
+}
+
+#f13-agreement-panel .agreement-quantity-controls select {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 44px;
+    padding: 6px 2rem 6px 0.75rem;
+    border: 1px solid #87929e;
+    border-radius: 8px;
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 400;
+    line-height: 1.5;
+}
+
+#f13-agreement-panel .agreement-quantity-controls select:focus-visible {
+    outline: 2px solid #005fcc;
+    outline-offset: 2px;
+    box-shadow: none;
+}
