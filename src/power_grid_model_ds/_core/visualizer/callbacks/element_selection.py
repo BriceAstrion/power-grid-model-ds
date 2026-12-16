@@ -33,6 +33,7 @@ from power_grid_model_ds._core.visualizer.measurement_comparison import (
     get_symmetric_voltage_angle_comparison,
     get_symmetric_voltage_comparison,
 )
+from power_grid_model_ds._core.visualizer.residual_groups import combined_card, eligible_groups, measurement_node
 from power_grid_model_ds._core.visualizer.server_state import get_grid, get_output_data, get_update_data
 from power_grid_model_ds._core.visualizer.uncertainty_diagnostic_plot import create_uncertainty_diagnostic_figure
 from power_grid_model_ds.arrays import IdArray
@@ -221,7 +222,9 @@ def _get_voltage_comparison_figure(sensor_id: int, sigma_multiplier: float = 3.0
     if comparison is None:
         return None
 
-    return _create_voltage_comparison_figure(comparison, sensor_id=sensor_id, sigma_multiplier=sigma_multiplier)
+    figure = _create_voltage_comparison_figure(comparison, sensor_id=sensor_id, sigma_multiplier=sigma_multiplier)
+    figure.layout.meta["node_id"] = measurement_node(get_grid(), "sym_voltage_sensor", sensor_id)
+    return figure
 
 
 def _get_voltage_angle_comparison_figure(sensor_id: int) -> go.Figure | None:
@@ -277,7 +280,7 @@ def _get_power_comparison_figure(
         return None
 
     quantity_label = "active power" if quantity == "p" else "reactive power"
-    return create_measurement_comparison_figure(
+    figure = create_measurement_comparison_figure(
         comparison,
         ComparisonPlotOptions(
             title=f"sym_power_sensor - {quantity_label} comparison - id={sensor_id}",
@@ -289,6 +292,8 @@ def _get_power_comparison_figure(
         ),
         sigma_multiplier=sigma_multiplier,
     )
+    figure.layout.meta["node_id"] = measurement_node(get_grid(), "sym_power_sensor", sensor_id)
+    return figure
 
 
 def _has_scalar_batch_fields(data: Any, required: set[str], quantity: str) -> bool:
@@ -600,6 +605,7 @@ def update_uncertainty_diagnostic_graph(figure, graph_style, selected_cell):
 
     diagnostic_figure.update_layout(
         meta={
+            "node_id": figure["layout"]["meta"].get("node_id"),
             "retention_group": selected_cell["group"],
             "retention_sensor_id": int(selected_cell["id"]),
             "retention_attribute": selected_cell["column"],
@@ -860,12 +866,15 @@ def retain_uncertainty_diagnostics(
     Output("retained-uncertainty-section", "style"),
     Output("retained-uncertainty-list", "children"),
     Input("retained-uncertainty-store", "data"),
+    Input("combine-residuals", "value"),
 )
-def render_retained_uncertainty_diagnostics(entries):
+def render_retained_uncertainty_diagnostics(entries, selected=None):
     """Render each comparison with its own independently removable diagnostic."""
     if not entries:
         return {"display": "none"}, []
-    cards = []
+    groups = {q: rows for q, rows in eligible_groups(entries).items() if q in (selected or [])}
+    cards = [combined_card(q, rows) for q, rows in groups.items()]
+    combined = {row[3]["key"] for rows in groups.values() for row in rows}
     for item in entries:
         key = item.get("key")
         comparison = item.get("comparison")
@@ -918,7 +927,7 @@ def render_retained_uncertainty_diagnostics(entries):
                 [
                     html.Div(
                         [
-                            html.Strong("Normalized residual"),
+                            html.Strong("Residual shown above" if key in combined else "Normalized residual"),
                             html.Button(
                                 [
                                     html.Span(
@@ -951,7 +960,7 @@ def render_retained_uncertainty_diagnostics(entries):
                         ],
                         style={"display": "flex", "justifyContent": "space-between", "alignItems": "center"},
                     ),
-                    dcc.Graph(figure=diagnostic, config={"displayModeBar": True}),
+                    *([] if key in combined else [dcc.Graph(figure=diagnostic, config={"displayModeBar": True})]),
                 ]
             )
         cards.append(
