@@ -178,6 +178,17 @@ def store_selected_cell(_, _node_data, _edge_data):
     }
 
 
+def _is_dense_batch_array(component_data: Any) -> bool:
+    """Whether component data uses the dense array representation supported by the selector."""
+    return isinstance(component_data, np.ndarray) and component_data.ndim == _BATCH_ARRAY_NDIM
+
+
+def _require_explicit_ids(component_data: np.ndarray) -> None:
+    """Reject dense batch arrays with unsupported implicit component IDs."""
+    if component_data.dtype.names is None or "id" not in component_data.dtype.names:
+        raise NotImplementedError("Batch data without explicit component IDs are not implemented.")
+
+
 def _get_voltage_comparison_figure(sensor_id: int, sigma_multiplier: float = 3.0) -> go.Figure | None:
     """Build a comparison graph when symmetric batch node output is available."""
     output_data = get_output_data()
@@ -188,13 +199,17 @@ def _get_voltage_comparison_figure(sensor_id: int, sigma_multiplier: float = 3.0
     if not isinstance(node_output, np.ndarray) or node_output.ndim != _BATCH_ARRAY_NDIM:
         return None
 
-    field_names = node_output.dtype.names
-    if field_names is None or not {"id", "u"}.issubset(field_names):
+    node_fields = node_output.dtype.fields
+    if node_fields is None or "u" not in node_fields or node_fields["u"][0].subdtype is not None:
         return None
+    _require_explicit_ids(node_output)
 
-    fields = node_output.dtype.fields
-    if fields is None or fields["u"][0].subdtype is not None:
-        return None
+    update_data = get_update_data()
+    if update_data is not None and ComponentType.sym_voltage_sensor in update_data:
+        sensor_updates = update_data[ComponentType.sym_voltage_sensor]
+        if not _is_dense_batch_array(sensor_updates):
+            return None
+        _require_explicit_ids(sensor_updates)
 
     comparison = get_symmetric_voltage_comparison(
         grid=get_grid(),
@@ -374,7 +389,7 @@ def _get_y_data_for_cell_selection(
     """Extract the selected attribute from update or output data."""
     update_data = get_update_data()
 
-    if update_data is not None and comp_type in update_data:
+    if update_data is not None and comp_type in update_data and _is_dense_batch_array(update_data[comp_type]):
         update_names = update_data[comp_type].dtype.names
 
         if update_names is not None and attr in update_names:
@@ -389,7 +404,7 @@ def _get_y_data_for_cell_selection(
 
     output_data = get_output_data()
 
-    if output_data is not None and comp_type in output_data:
+    if output_data is not None and comp_type in output_data and _is_dense_batch_array(output_data[comp_type]):
         output_names = output_data[comp_type].dtype.names
 
         if output_names is not None and attr in output_names:
@@ -919,11 +934,6 @@ def render_retained_uncertainty_diagnostics(entries):
     return ({"display": "block", "marginTop": "18px"}, cards) if cards else ({"display": "none"}, [])
 
 
-@callback(
-    Output("active-selection-graphs", "style"),
-    Input("selection-graph", "figure"),
-    Input("selected-selection-cell", "data"),
-)
 def hide_active_graphs_when_retained(figure, selected_cell):
     """Display measurement comparisons only in the retained workspace."""
     if isinstance(figure, dict) and isinstance(selected_cell, dict):

@@ -7,6 +7,8 @@
 import dash_bootstrap_components as dbc
 from dash import Input, Output, callback, dcc, html
 
+from power_grid_model_ds._core.visualizer.graph_action_styles import GRAPH_ACTION_BUTTON_STYLE
+
 SELECTION_OUTPUT_HEADER_STYLE = {"margin": "20px 0 10px 0"}
 
 _SELECTION_OUTPUT_STYLE = {
@@ -281,6 +283,7 @@ SELECTION_GRAPH_HTML = html.Div(
                 dcc.Graph(id="uncertainty-diagnostic-graph", style=_HIDDEN_STYLE),
             ],
             id="active-selection-graphs",
+            style=_HIDDEN_STYLE,
         ),
         html.Div(
             html.Div(
@@ -314,6 +317,51 @@ SELECTION_GRAPH_HTML = html.Div(
             ],
             id="retained-uncertainty-section",
             style=_HIDDEN_STYLE,
+        ),
+        dcc.Store(id="retained-graph-selections", data=[], storage_type="memory"),
+        html.Div(
+            [
+                html.Div(
+                    [
+                        html.H5(
+                            "Selected attribute graphs",
+                            style={
+                                "margin": "0",
+                                "fontWeight": "600",
+                            },
+                        ),
+                        html.Button(
+                            [
+                                html.I(
+                                    className="fa-solid fa-trash-can",
+                                    style={"marginRight": "8px"},
+                                    **{"aria-hidden": "true"},  # type: ignore[arg-type]
+                                ),
+                                "Clear attributes",
+                            ],
+                            id="clear-retained-graphs",
+                            n_clicks=0,
+                            className="btn btn-danger",
+                            title="Remove all selected attribute graphs",
+                            style=GRAPH_ACTION_BUTTON_STYLE,
+                        ),
+                    ],
+                    style={
+                        "display": "flex",
+                        "justifyContent": "space-between",
+                        "alignItems": "center",
+                        "gap": "16px",
+                        "marginBottom": "16px",
+                        "flexWrap": "wrap",
+                    },
+                ),
+                html.Div(
+                    id="retained-graphs-container",
+                    children=[],
+                ),
+            ],
+            id="retained-graphs-section",
+            style={"marginTop": "15px"},
         ),
     ],
     style=_SELECTION_GRAPH_CONTAINER_STYLE,

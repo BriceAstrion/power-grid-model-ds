@@ -4,12 +4,15 @@
 """Standalone F15 paired measurement and uncertainty retention tests."""
 
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import plotly.graph_objects as go
+from dash import no_update
 from plotly.utils import PlotlyJSONEncoder
 from power_grid_model import ComponentType
 
+from power_grid_model_ds._core.visualizer.callbacks import retained_attributes as callbacks
 from power_grid_model_ds._core.visualizer.callbacks.element_selection import (
     _measurement_identity,
     _update_retained_measurements,
@@ -222,3 +225,13 @@ def test_mismatched_comparison_does_not_hide_current_attribute():
 def test_missing_figure_preserves_default_container_visibility():
     """Missing figure data must be handled safely."""
     assert hide_active_graphs_when_retained(None, None) == {"display": "block"}
+
+
+def test_comparison_and_ordinary_graph_use_distinct_stores(monkeypatch):
+    monkeypatch.setattr(callbacks, "callback_context", SimpleNamespace(triggered_id="selection-graph"))
+    cell = selected()
+    assert callbacks.retain_attribute_graph(comparison(cell), 0, [], [], cell) is no_update
+    ordinary = {"group": "node", "id": 1, "column": "u"}
+    figure = {"data": [{"y": [230]}]}
+    assert callbacks.retain_attribute_graph(figure, 0, [], [], ordinary) == [ordinary]
+    assert callbacks.retain_attribute_graph(figure, 0, [], [ordinary], ordinary) == [ordinary]
