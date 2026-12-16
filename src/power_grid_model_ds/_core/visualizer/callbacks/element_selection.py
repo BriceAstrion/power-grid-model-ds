@@ -30,6 +30,7 @@ from power_grid_model_ds._core.visualizer.measurement_comparison import (
     MeasurementComparison,
     VoltageComparison,
     get_symmetric_power_comparison,
+    get_symmetric_voltage_angle_comparison,
     get_symmetric_voltage_comparison,
 )
 from power_grid_model_ds._core.visualizer.server_state import get_grid, get_output_data, get_update_data
@@ -223,6 +224,30 @@ def _get_voltage_comparison_figure(sensor_id: int, sigma_multiplier: float = 3.0
     return _create_voltage_comparison_figure(comparison, sensor_id=sensor_id, sigma_multiplier=sigma_multiplier)
 
 
+def _get_voltage_angle_comparison_figure(sensor_id: int) -> go.Figure | None:
+    """Build an angle comparison without inventing angle uncertainty."""
+    comparison = get_symmetric_voltage_angle_comparison(
+        grid=get_grid(),
+        update_data=get_update_data(),
+        output_data=get_output_data(),
+        sensor_id=sensor_id,
+    )
+    if comparison is None:
+        return None
+    return create_measurement_comparison_figure(
+        comparison,
+        ComparisonPlotOptions(
+            title=f"sym_voltage_sensor - voltage angle comparison - id={sensor_id}",
+            quantity="voltage angle",
+            unit="rad",
+            sensor_id=sensor_id,
+            comparison_type=ComponentType.sym_voltage_sensor.value,
+            measurement_attribute="u_angle_measured",
+            angular=True,
+        ),
+    )
+
+
 def _get_power_comparison_figure(
     sensor_id: int, measurement_attribute: str, sigma_multiplier: float = 3.0
 ) -> go.Figure | None:
@@ -368,8 +393,12 @@ def cell_selection_graph(
     except (KeyError, TypeError, ValueError):
         return go.Figure(), hidden
 
-    if comp_type == ComponentType.sym_voltage_sensor and column_id == "u_measured":
-        comparison_figure = _get_voltage_comparison_figure(pgm_id, sigma_multiplier)
+    if comp_type == ComponentType.sym_voltage_sensor and column_id in ("u_measured", "u_angle_measured"):
+        comparison_figure = (
+            _get_voltage_angle_comparison_figure(pgm_id)
+            if column_id == "u_angle_measured"
+            else _get_voltage_comparison_figure(pgm_id, sigma_multiplier)
+        )
         if comparison_figure is not None:
             return comparison_figure, visible
 

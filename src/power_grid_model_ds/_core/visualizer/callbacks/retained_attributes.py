@@ -204,6 +204,9 @@ def _render_retained_graph_card(index, selection, sigma_multiplier):
 
     unit_label = "Unit: V" if is_voltage_comparison else "Unit: not specified"
 
+    if column == "u_angle_measured" and figure.layout.yaxis.title.text == "Voltage angle (rad)":
+        unit_label = "Unit: rad"
+
     return html.Div(
         [
             html.Div(
