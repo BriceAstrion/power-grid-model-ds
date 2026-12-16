@@ -98,7 +98,6 @@ def get_attr_data_from_dataset(
         return scenario_indices, match_data
 
     base_value = np.asarray(getattr(base_component, attr))[base_matches[0]]
-
     empty_value = empty(component_data.dtype.fields[attr][0])
 
     if isinstance(empty_value, float) and np.isnan(empty_value):

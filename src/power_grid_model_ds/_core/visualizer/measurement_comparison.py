@@ -27,36 +27,70 @@ class VoltageComparison:
     sigma: NDArray[np.float64]
 
 
-def _get_sensor_series(
-    grid: Grid,
+def _require_dense_ids(dataset: BatchDataset, component: ComponentType) -> NDArray:
+    """Return a dense component array with explicit IDs."""
+    component_data = dataset[component]
+
+    if not isinstance(component_data, np.ndarray) or component_data.ndim != DENSE_BATCH_NDIM:
+        raise NotImplementedError(
+            "Voltage comparison currently supports only dense batch arrays. "
+            "Sparse and columnar batch data are not implemented."
+        )
+
+    if component_data.dtype.names is None or "id" not in component_data.dtype.names:
+        raise NotImplementedError(
+            "Voltage comparison requires an explicit 'id' field. "
+            "Batch data without explicit component IDs are not implemented."
+        )
+
+    return component_data
+
+
+def _get_estimated_voltages(output_data: BatchDataset, node_id: int, field: str = "u") -> NDArray[np.float64]:
+    """Return calculated node voltages, preserving missing scenarios as NaN."""
+    node_output = _require_dense_ids(output_data, ComponentType.node)
+    if node_output.dtype.names is None or field not in node_output.dtype.names:
+        raise ValueError(f"Node output must contain a '{field}' field")
+
+    scenario_indices, voltages = get_attr_data_from_dataset(output_data, ComponentType.node, field, node_id)
+    if len(np.unique(scenario_indices)) != len(scenario_indices):
+        raise ValueError(f"Duplicate node ID {node_id} in output")
+
+    estimated = np.full(node_output.shape[0], np.nan, dtype=np.float64)
+    estimated[scenario_indices] = voltages
+    return estimated
+
+
+def _apply_sensor_updates(
     update_data: BatchDataset | None,
-    sensor_id: int,
-    attr: str,
     scenario_count: int,
-) -> NDArray[np.float64]:
-    """Combine base-grid values and sparse scenario updates."""
-    sensors = grid.sym_voltage_sensor
-    sensor_index = int(np.flatnonzero(sensors.id == sensor_id)[0])
-    base_value = float(getattr(sensors, attr)[sensor_index])
-
-    values = np.full(scenario_count, base_value, dtype=np.float64)
-
+    sensor_id: int,
+    **fields: NDArray[np.float64],
+) -> None:
+    """Apply specified sensor updates at their original scenario positions."""
     if update_data is None or ComponentType.sym_voltage_sensor not in update_data:
-        return values
+        return
 
-    sensor_updates = update_data[ComponentType.sym_voltage_sensor]
-    if attr not in sensor_updates.dtype.names:
-        return values
+    sensor_updates = _require_dense_ids(update_data, ComponentType.sym_voltage_sensor)
+    if sensor_updates.shape[0] != scenario_count:
+        raise ValueError("Sensor updates must match the output scenario count")
 
-    indices, updated_values = get_attr_data_from_dataset(
-        update_data,
-        ComponentType.sym_voltage_sensor,
-        attr,
-        sensor_id,
-        grid,
-    )
-    values[indices] = updated_values
-    return values
+    sensor_fields = sensor_updates.dtype.names
+    if sensor_fields is None:
+        raise NotImplementedError("Sensor updates require named fields")
+
+    for attribute, target in fields.items():
+        if attribute not in sensor_fields:
+            continue
+
+        scenario_indices, values = get_attr_data_from_dataset(
+            update_data, ComponentType.sym_voltage_sensor, attribute, sensor_id
+        )
+        if len(np.unique(scenario_indices)) != len(scenario_indices):
+            raise ValueError(f"Duplicate sensor ID {sensor_id} in updates")
+
+        specified = ~np.isnan(values)
+        target[scenario_indices[specified]] = values[specified]
 
 
 def get_symmetric_voltage_comparison(
@@ -65,45 +99,33 @@ def get_symmetric_voltage_comparison(
     output_data: BatchDataset | None,
     sensor_id: int,
 ) -> VoltageComparison | None:
-    """Prepare measured, calculated and sigma series aligned by scenario.
+    """Compare base or updated sensor values with calculated node voltages.
 
-    Datasets are assumed validated by set_app_state. All returned series
-    share the scenario indices of the node output dataset. Sparse sensor
-    updates fall back to base-grid values. Missing node results are NaN,
-    preserving the scenario x-axis.
+    Scenario positions are preserved, and unspecified floating-point sensor
+    updates retain the base-grid values. Only dense batch arrays with explicit
+    IDs are currently supported.
     """
     sensors = grid.sym_voltage_sensor
     sensor_matches = np.flatnonzero(sensors.id == sensor_id)
+
     if sensor_matches.size == 0:
         raise ValueError(f"Voltage sensor with ID {sensor_id} was not found")
+    if sensor_matches.size != 1:
+        raise ValueError(f"Expected exactly one voltage sensor with ID {sensor_id}")
+
+    sensor_index = int(sensor_matches[0])
+    node_id = int(sensors.measured_object[sensor_index])
 
     if output_data is None or ComponentType.node not in output_data:
         return None
 
-    sensor_index = int(sensor_matches[0])
-    node_id = int(sensors.measured_object[sensor_index])
-    scenario_count = output_data[ComponentType.node].shape[0]
+    estimated = _get_estimated_voltages(output_data, node_id)
+    scenario_count = len(estimated)
     scenario_indices = np.arange(scenario_count, dtype=np.intp)
 
-    estimated = np.full(scenario_count, np.nan, dtype=np.float64)
-    node_indices, node_voltages = get_attr_data_from_dataset(output_data, ComponentType.node, "u", node_id)
-    estimated[node_indices] = node_voltages
-
-    measured = _get_sensor_series(
-        grid,
-        update_data,
-        sensor_id,
-        "u_measured",
-        scenario_count,
-    )
-
-    sigma = _get_sensor_series(
-        grid,
-        update_data,
-        sensor_id,
-        "u_sigma",
-        scenario_count,
-    )
+    measured = np.full(scenario_count, float(sensors.u_measured[sensor_index]), dtype=np.float64)
+    sigma = np.full(scenario_count, float(sensors.u_sigma[sensor_index]), dtype=np.float64)
+    _apply_sensor_updates(update_data, scenario_count, sensor_id, u_measured=measured, u_sigma=sigma)
 
     return VoltageComparison(
         scenario_indices=scenario_indices,
@@ -153,10 +175,9 @@ def get_symmetric_voltage_angle_comparison(
 
     scenario_count = node_output.shape[0]
     node_id = int(sensors.measured_object[int(matches[0])])
-    estimated = np.full(scenario_count, np.nan, dtype=np.float64)
-    indices, angles = get_attr_data_from_dataset(output_data, ComponentType.node, "u_angle", node_id)
-    estimated[indices] = angles
-    measured = _get_sensor_series(grid, update_data, sensor_id, "u_angle_measured", scenario_count)
+    estimated = _get_estimated_voltages(output_data, node_id, "u_angle")
+    measured = np.full(scenario_count, float(sensors.u_angle_measured[int(matches[0])]), dtype=np.float64)
+    _apply_sensor_updates(update_data, scenario_count, sensor_id, u_angle_measured=measured)
     return MeasurementComparison(
         scenario_indices=np.arange(scenario_count, dtype=np.intp),
         measured=measured,
@@ -312,6 +333,7 @@ def get_symmetric_power_comparison(
     source_id = int(sensors.measured_object[sensor_index])
 
     estimated = _get_source_power(output_data, source_id, quantity)
+
     measured = np.full(
         len(estimated),
         float(getattr(sensors, measurement_attribute)[sensor_index]),

@@ -11,6 +11,7 @@ import pytest
 from numpy.testing import assert_array_equal
 from power_grid_model import ComponentType, MeasuredTerminalType, initialize_array
 
+import power_grid_model_ds._core.visualizer.callbacks.element_selection as selection
 from power_grid_model_ds._core.visualizer.measurement_comparison import (
     VoltageComparison,
     get_symmetric_power_comparison,
@@ -372,3 +373,226 @@ def test_unknown_power_sensor_is_rejected(power_grid, power_output):
 def test_invalid_power_measurement_is_rejected(power_grid, power_output):
     with pytest.raises(ValueError, match="Unsupported power measurement"):
         get_symmetric_power_comparison(power_grid, None, power_output, 201, "power_sigma")
+
+
+@pytest.mark.parametrize("attribute", ["p_measured", "q_measured"])
+def test_power_missing_measurement_and_independent_sigma_updates(power_grid, power_output, attribute):
+    """Missing measurements retain base values independently of sigma."""
+    sensors = power_grid.sym_power_sensor
+    sigma_attribute = f"{attribute[0]}_sigma"
+    base_measurement = float(getattr(sensors, attribute)[0])
+    base_sigma = float(getattr(sensors, sigma_attribute)[0])
+
+    updates = initialize_array("update", "sym_power_sensor", (3, 1))
+    updates["id"] = 201
+    updates[attribute][:, 0] = [np.nan, base_measurement + 5.0, np.nan]
+    updates[sigma_attribute][:, 0] = [base_sigma * 2.0, np.nan, np.nan]
+
+    result = get_symmetric_power_comparison(
+        power_grid,
+        {ComponentType.sym_power_sensor: updates},
+        power_output,
+        201,
+        attribute,
+    )
+
+    assert_array_equal(result.scenario_indices, [0, 1, 2])
+    assert_array_equal(
+        result.measured,
+        [base_measurement, base_measurement + 5.0, base_measurement],
+    )
+    assert_array_equal(result.sigma, [base_sigma * 2.0, base_sigma, base_sigma])
+
+
+@pytest.mark.parametrize("attribute", ["p_measured", "q_measured"])
+def test_missing_power_sensor_update_preserves_alignment(power_grid, power_output, attribute):
+    """A missing sensor update must not shift subsequent scenarios."""
+    sensors = power_grid.sym_power_sensor
+    sigma_attribute = f"{attribute[0]}_sigma"
+    base_measurement = float(getattr(sensors, attribute)[0])
+    base_sigma = float(getattr(sensors, sigma_attribute)[0])
+
+    updates = initialize_array("update", "sym_power_sensor", (3, 1))
+    updates["id"][:, 0] = [201, 999, 201]
+    updates[attribute][:, 0] = [
+        base_measurement + 1.0,
+        999.0,
+        base_measurement + 3.0,
+    ]
+    updates[sigma_attribute][:, 0] = [
+        base_sigma * 2.0,
+        999.0,
+        base_sigma * 3.0,
+    ]
+
+    result = get_symmetric_power_comparison(
+        power_grid,
+        {ComponentType.sym_power_sensor: updates},
+        power_output,
+        201,
+        attribute,
+    )
+
+    assert_array_equal(result.scenario_indices, [0, 1, 2])
+    assert_array_equal(
+        result.measured,
+        [base_measurement + 1.0, base_measurement, base_measurement + 3.0],
+    )
+    assert_array_equal(result.sigma, [base_sigma * 2.0, base_sigma, base_sigma * 3.0])
+
+
+@pytest.mark.parametrize("attribute", ["p_measured", "q_measured"])
+def test_power_comparison_does_not_modify_input_data(power_grid, power_output, attribute):
+    """Preparing power comparisons must not mutate the input datasets."""
+    sensors = power_grid.sym_power_sensor
+    sigma_attribute = f"{attribute[0]}_sigma"
+
+    updates = initialize_array("update", "sym_power_sensor", (3, 1))
+    updates["id"] = 201
+    updates[attribute][1, 0] = 15.0
+    updates[sigma_attribute][2, 0] = 4.0
+
+    original_updates = updates.copy()
+    original_output = power_output[ComponentType.source].copy()
+    original_sensors = {name: values.copy() for name, values in vars(sensors).items()}
+
+    get_symmetric_power_comparison(
+        power_grid,
+        {ComponentType.sym_power_sensor: updates},
+        power_output,
+        201,
+        attribute,
+    )
+
+    for field in updates.dtype.names:
+        assert_array_equal(updates[field], original_updates[field])
+
+    for field in original_output.dtype.names:
+        assert_array_equal(
+            power_output[ComponentType.source][field],
+            original_output[field],
+        )
+
+    for name, values in original_sensors.items():
+        assert_array_equal(getattr(sensors, name), values)
+
+
+def test_duplicate_sensor_id_raises_value_error(grid, output_data):
+    """Ambiguous sensor IDs must be rejected."""
+    grid.sym_voltage_sensor.id = np.array([101, 101])
+
+    with pytest.raises(ValueError, match="Expected exactly one voltage sensor"):
+        get_symmetric_voltage_comparison(grid, None, output_data, 101)
+
+
+def test_mismatched_scenario_counts_raise_value_error(grid, output_data):
+    """Sensor updates must match the number of output scenarios."""
+    updates = initialize_array("update", "sym_voltage_sensor", (2, 1))
+    updates["id"] = 101
+
+    with pytest.raises(ValueError, match="scenario count"):
+        get_symmetric_voltage_comparison(
+            grid,
+            {ComponentType.sym_voltage_sensor: updates},
+            output_data,
+            101,
+        )
+
+
+def test_duplicate_node_output_raises_value_error(grid):
+    """Multiple matching node results in one scenario are invalid."""
+    nodes = initialize_array("sym_output", "node", (3, 2))
+    nodes["id"][:, 0] = 10
+    nodes["id"][:, 1] = 99
+    nodes["id"][1, 1] = 10
+
+    with pytest.raises(ValueError, match="Duplicate node ID"):
+        get_symmetric_voltage_comparison(
+            grid,
+            None,
+            {ComponentType.node: nodes},
+            101,
+        )
+
+
+@pytest.mark.parametrize("unsupported", [{"indptr": np.array([0, 1])}, np.zeros(3)])
+def test_sparse_or_non_dense_sensor_updates_skip_comparison(monkeypatch, output_data, unsupported):
+    """Unsupported sensor updates must not enter the dense voltage comparison."""
+    monkeypatch.setattr(selection, "get_output_data", lambda: output_data)
+    monkeypatch.setattr(
+        selection,
+        "get_update_data",
+        lambda: {ComponentType.sym_voltage_sensor: unsupported},
+    )
+
+    assert selection._get_voltage_comparison_figure(101, 2.0) is None
+
+
+@pytest.mark.parametrize("unsupported", [{"indptr": np.array([0, 1])}, np.zeros(3)])
+def test_unsupported_sensor_updates_do_not_crash_cell_selection(monkeypatch, output_data, unsupported):
+    """An unsupported update representation must not crash the selection callback."""
+    monkeypatch.setattr(selection, "get_output_data", lambda: output_data)
+    monkeypatch.setattr(
+        selection,
+        "get_update_data",
+        lambda: {ComponentType.sym_voltage_sensor: unsupported},
+    )
+
+    figure, graph_style = selection.cell_selection_graph(
+        {"group": ComponentType.sym_voltage_sensor.value, "id": 101, "column": "u_measured"},
+        sigma_multiplier=2.0,
+    )
+
+    assert len(figure.data) == 0
+    assert graph_style == {"display": "none"}
+
+
+def test_dense_node_output_without_explicit_ids_is_not_implemented(monkeypatch):
+    """Dense node output with implicit IDs must report the unsupported feature."""
+    nodes = np.zeros((3, 1), dtype=[("u", "f8")])
+    monkeypatch.setattr(selection, "get_output_data", lambda: {ComponentType.node: nodes})
+    monkeypatch.setattr(selection, "get_update_data", lambda: None)
+
+    with pytest.raises(NotImplementedError, match="explicit component IDs"):
+        selection._get_voltage_comparison_figure(101, 2.0)
+
+
+def test_dense_sensor_updates_without_explicit_ids_are_not_implemented(monkeypatch, output_data):
+    """Dense sensor updates with implicit IDs must report the unsupported feature."""
+    updates = np.zeros((3, 1), dtype=[("u_measured", "f8")])
+    monkeypatch.setattr(selection, "get_output_data", lambda: output_data)
+    monkeypatch.setattr(
+        selection,
+        "get_update_data",
+        lambda: {ComponentType.sym_voltage_sensor: updates},
+    )
+
+    with pytest.raises(NotImplementedError, match="explicit component IDs"):
+        selection._get_voltage_comparison_figure(101, 2.0)
+
+
+def test_attribute_selector_falls_back_to_dense_output_after_unsupported_update(monkeypatch, output_data):
+    """Unsupported update data must not prevent selection from valid dense output."""
+    monkeypatch.setattr(
+        selection,
+        "get_update_data",
+        lambda: {ComponentType.node: {"indptr": np.array([0, 1])}},
+    )
+    monkeypatch.setattr(selection, "get_output_data", lambda: output_data)
+
+    scenarios, values = selection._get_y_data_for_cell_selection(ComponentType.node, 10, "u")
+
+    assert_array_equal(scenarios, [0, 1, 2])
+    assert_array_equal(values, [229.0, 231.0, 228.0])
+
+
+def test_supported_dense_voltage_comparison_still_renders(monkeypatch, grid, output_data):
+    """Compatibility checks must not block the supported dense comparison."""
+    monkeypatch.setattr(selection, "get_grid", lambda: grid)
+    monkeypatch.setattr(selection, "get_update_data", lambda: None)
+    monkeypatch.setattr(selection, "get_output_data", lambda: output_data)
+
+    result = selection._get_voltage_comparison_figure(101, 2.0)
+
+    assert result is not None
+    assert len(result.data) == 4

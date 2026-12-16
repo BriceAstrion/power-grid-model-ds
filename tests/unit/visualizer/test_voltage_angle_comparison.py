@@ -9,6 +9,8 @@ import pytest
 from power_grid_model import ComponentType, initialize_array
 
 from power_grid_model_ds import Grid
+from power_grid_model_ds._core.visualizer.callbacks import element_selection as selection
+from power_grid_model_ds._core.visualizer.callbacks.retained_attributes import render_retained_graphs
 from power_grid_model_ds._core.visualizer.comparison_plot import (
     ComparisonPlotOptions,
     create_measurement_comparison_figure,
@@ -84,3 +86,29 @@ def test_angle_comparison_uses_base_and_scenario_updates():
     assert "sigma" not in figure.layout.meta
     assert figure.layout.meta["measurement_attribute"] == "u_angle_measured"
     np.testing.assert_allclose(figure.data[0].customdata, [0.2, -0.05])
+
+
+def test_retained_angle_uses_radians_without_voltage_magnitude_uncertainty(monkeypatch):
+    nodes = NodeArray.zeros(1)
+    nodes["id"] = [10]
+    grid = Grid.empty()
+    grid.append(nodes)
+    sensors = SymVoltageSensorArray.zeros(1)
+    sensors["id"] = [101]
+    sensors["measured_object"] = [10]
+    sensors["u_angle_measured"] = [0.25]
+    sensors["u_sigma"] = [2.0]
+    grid.append(sensors)
+    results = initialize_array("sym_output", "node", (2, 1))
+    results["id"] = 10
+    results["u_angle"][:, 0] = [0.2, 0.3]
+    monkeypatch.setattr(selection, "get_grid", lambda: grid)
+    monkeypatch.setattr(selection, "get_update_data", lambda: None)
+    monkeypatch.setattr(selection, "get_output_data", lambda: {ComponentType.node: results})
+    cell = {"group": "sym_voltage_sensor", "id": 101, "column": "u_angle_measured"}
+    (card,) = render_retained_graphs([cell], 3.0)
+    assert "Unit: rad" in card.children[1].children
+    figure = card.children[2].figure
+    assert len(figure.data) == 2
+    assert "sigma" not in figure.layout.meta
+    assert selection.update_sigma_multiplier_visibility(figure.to_dict(), {"display": "block"}) == {"display": "none"}
