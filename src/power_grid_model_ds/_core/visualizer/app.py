@@ -13,6 +13,7 @@ from power_grid_model_ds._core.visualizer.callbacks import (  # noqa: F401  # py
     config,
     element_selection,
     header,
+    retained_attributes,
     search_form,
 )
 from power_grid_model_ds._core.visualizer.electrical_quantity_utils import get_scenario_count

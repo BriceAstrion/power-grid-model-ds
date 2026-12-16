@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from dash.exceptions import PreventUpdate
 from plotly import graph_objs as go
-from power_grid_model import ComponentType, initialize_array
+from power_grid_model import ComponentType, DatasetType, initialize_array
 
 from power_grid_model_ds._core.model.dtypes.typing import NDArray3
 from power_grid_model_ds._core.model.grids.base import Grid
@@ -226,120 +226,66 @@ def test_update_layout():
 
 
 def test_cell_selection_graph_invalid_trigger():
-    fig, style, controls_style = cell_selection_graph(None, 2.0)
+    fig, style = cell_selection_graph(None)
 
     assert style == {"display": "none"}
-    assert controls_style == {"display": "none"}
     assert fig == go.Figure()
 
 
 def test_cell_selection_graph_no_data():
     server_state.set_app_state(Grid.empty())
 
-    fig, style, controls_style = cell_selection_graph(
+    fig, style = cell_selection_graph(
         _NODE_SELECTION,
-        2.0,
     )
 
     assert style == {"display": "none"}
-    assert controls_style == {"display": "none"}
     assert fig == go.Figure()
 
 
 def test_cell_selection_graph_with_output_data():
-    dtype = np.dtype(
-        [
-            ("id", np.int32),
-            ("u_rated", np.float64),
-        ]
-    )
+    """Plot a symmetric node output using the valid PGM output schema."""
+    nodes = initialize_array(DatasetType.sym_output, ComponentType.node, (3, 1))
+    nodes["id"] = 1
+    nodes["u"][:, 0] = [400.0, 99.0, 410.0]
 
-    output_data = {
-        ComponentType.node: np.array(
-            [
-                [(1, 400.0)],
-                [(9, 99.0)],
-                [(1, 410.0)],
-            ],
-            dtype=dtype,
-        )
-    }
+    grid = Grid.empty()
+    grid.node = grid.node.__class__.empty(1)
+    grid.node.id = np.array([1], dtype=np.int32)
+    server_state.set_app_state(grid, output_data={ComponentType.node: nodes})
 
-    server_state.set_app_state(
-        Grid.empty(),
-        output_data=output_data,
-    )
-
-    fig, style, controls_style = cell_selection_graph(
-        _NODE_SELECTION,
-        2.0,
-    )
+    fig, style = cell_selection_graph({"group": "node", "id": 1, "column": "u"})
 
     assert style == {"display": "block"}
-    assert controls_style == {"display": "none"}
     assert len(fig.data) == 1
-
-    np.testing.assert_allclose(
-        fig.data[0].y,
-        [400.0, 410.0],
-    )
-    np.testing.assert_allclose(
-        fig.data[0].x,
-        [0, 2],
-    )
+    np.testing.assert_allclose(fig.data[0].y, [400.0, 99.0, 410.0])
+    np.testing.assert_allclose(fig.data[0].x, [0, 1, 2])
 
 
 def test_cell_selection_graph_three_phase_output_data():
-    dtype = np.dtype(
-        [
-            ("id", np.int32),
-            ("u_rated", np.float64, (3,)),
-        ]
-    )
+    """Plot all three phases using the valid asymmetric PGM output schema."""
+    nodes = initialize_array(DatasetType.asym_output, ComponentType.node, (3, 1))
+    nodes["id"] = 1
+    nodes["u"][:, 0] = [
+        [400.0, 401.0, 402.0],
+        [99.0, 99.0, 99.0],
+        [410.0, 411.0, 412.0],
+    ]
 
-    output_data = {
-        ComponentType.node: np.array(
-            [
-                [(1, [400.0, 401.0, 402.0])],
-                [(9, [99.0, 99.0, 99.0])],
-                [(1, [410.0, 411.0, 412.0])],
-            ],
-            dtype=dtype,
-        )
-    }
+    grid = Grid.empty()
+    grid.node = grid.node.__class__.empty(1)
+    grid.node.id = np.array([1], dtype=np.int32)
+    server_state.set_app_state(grid, output_data={ComponentType.node: nodes})
 
-    server_state.set_app_state(
-        Grid.empty(),
-        output_data=output_data,
-    )
-
-    fig, style, controls_style = cell_selection_graph(
-        _NODE_SELECTION,
-        2.0,
-    )
+    fig, style = cell_selection_graph({"group": "node", "id": 1, "column": "u"})
 
     assert style == {"display": "block"}
-    assert controls_style == {"display": "none"}
     assert len(fig.data) == 3
-
-    np.testing.assert_allclose(
-        fig.data[0].y,
-        [400.0, 410.0],
-    )
-    np.testing.assert_allclose(
-        fig.data[1].y,
-        [401.0, 411.0],
-    )
-    np.testing.assert_allclose(
-        fig.data[2].y,
-        [402.0, 412.0],
-    )
-
+    np.testing.assert_allclose(fig.data[0].y, [400.0, 99.0, 410.0])
+    np.testing.assert_allclose(fig.data[1].y, [401.0, 99.0, 411.0])
+    np.testing.assert_allclose(fig.data[2].y, [402.0, 99.0, 412.0])
     for trace in fig.data:
-        np.testing.assert_allclose(
-            trace.x,
-            [0, 2],
-        )
+        np.testing.assert_allclose(trace.x, [0, 1, 2])
 
 
 @pytest.fixture
@@ -419,13 +365,11 @@ def test_cell_selection_graph_voltage_comparison(voltage_sensor_grid):
             return_value=update_data,
         ),
     ):
-        fig, style, controls_style = cell_selection_graph(
+        fig, style = cell_selection_graph(
             _VOLTAGE_SELECTION,
-            2.0,
         )
 
     assert style == {"display": "block"}
-    assert controls_style == {"display": "block"}
     assert len(fig.data) == 4
 
     assert fig.data[2].name == "Measured voltage"
@@ -446,11 +390,11 @@ def test_cell_selection_graph_voltage_comparison(voltage_sensor_grid):
 
     np.testing.assert_array_equal(
         fig.data[0].y,
-        [226.0, 231.0, 226.0],
+        [224.0, 229.0, 224.0],
     )
     np.testing.assert_array_equal(
         fig.data[1].y,
-        [234.0, 239.0, 234.0],
+        [236.0, 241.0, 236.0],
     )
 
     assert fig.layout.showlegend is True
@@ -468,17 +412,15 @@ def test_cell_selection_graph_voltage_without_data():
             return_value=None,
         ),
     ):
-        fig, style, controls_style = cell_selection_graph(
+        fig, style = cell_selection_graph(
             _VOLTAGE_SELECTION,
-            2.0,
         )
 
     assert style == {"display": "none"}
-    assert controls_style == {"display": "none"}
     assert fig == go.Figure()
 
 
-def test_cell_selection_graph_voltage_falls_back_to_updates():
+def test_cell_selection_graph_voltage_falls_back_to_updates(voltage_sensor_grid):
     """Preserve the update-series graph when node output is unavailable."""
     updates = initialize_array(
         "update",
@@ -497,6 +439,7 @@ def test_cell_selection_graph_voltage_falls_back_to_updates():
     }
 
     with (
+        patch(f"{_CALLBACK_PATH}.get_grid", return_value=voltage_sensor_grid),
         patch(
             f"{_CALLBACK_PATH}.get_output_data",
             return_value=None,
@@ -506,13 +449,11 @@ def test_cell_selection_graph_voltage_falls_back_to_updates():
             return_value=update_data,
         ),
     ):
-        fig, style, controls_style = cell_selection_graph(
+        fig, style = cell_selection_graph(
             _VOLTAGE_SELECTION,
-            2.0,
         )
 
     assert style == {"display": "block"}
-    assert controls_style == {"display": "none"}
     assert len(fig.data) == 1
 
     np.testing.assert_array_equal(
@@ -540,109 +481,29 @@ def test_store_selected_voltage_sensor_cell(mock_voltage_sensor_ctx):
     }
 
 
-def test_changing_sigma_multiplier_updates_only_bounds(voltage_sensor_grid):
-    """Changing the multiplier redraws bounds without changing voltage data."""
-    nodes = initialize_array(
-        "sym_output",
-        "node",
-        (2, 1),
-    )
+def test_fixed_three_sigma_bounds(voltage_sensor_grid):
+    """The comparison always uses measurement-centred 3-sigma bounds."""
+    nodes = initialize_array("sym_output", "node", (2, 1))
     nodes["id"] = 10
     nodes["u"][:, 0] = [231.0, 233.0]
 
-    output_data = {
-        ComponentType.node: nodes,
-    }
-
     with (
-        patch(
-            f"{_CALLBACK_PATH}.get_grid",
-            return_value=voltage_sensor_grid,
-        ),
+        patch(f"{_CALLBACK_PATH}.get_grid", return_value=voltage_sensor_grid),
         patch(
             f"{_CALLBACK_PATH}.get_output_data",
-            return_value=output_data,
+            return_value={ComponentType.node: nodes},
         ),
-        patch(
-            f"{_CALLBACK_PATH}.get_update_data",
-            return_value=None,
-        ),
+        patch(f"{_CALLBACK_PATH}.get_update_data", return_value=None),
     ):
-        figure_1, style_1, controls_1 = cell_selection_graph(
-            _VOLTAGE_SELECTION,
-            1.0,
-        )
+        figure, style = cell_selection_graph(_VOLTAGE_SELECTION)
 
-        figure_3, style_3, controls_3 = cell_selection_graph(
-            _VOLTAGE_SELECTION,
-            3.0,
-        )
-
-    assert style_1 == style_3 == {"display": "block"}
-    assert controls_1 == controls_3 == {"display": "block"}
-
-    # Measurement = 230 V; sigma = 2 V.
-    np.testing.assert_allclose(
-        figure_1.data[0].y,
-        [228.0, 228.0],
-    )
-    np.testing.assert_allclose(
-        figure_1.data[1].y,
-        [232.0, 232.0],
-    )
-
-    np.testing.assert_allclose(
-        figure_3.data[0].y,
-        [224.0, 224.0],
-    )
-    np.testing.assert_allclose(
-        figure_3.data[1].y,
-        [236.0, 236.0],
-    )
-
-    # Neither the measured nor calculated series changes.
-    for index in (2, 3):
-        np.testing.assert_array_equal(
-            figure_1.data[index].y,
-            figure_3.data[index].y,
-        )
-
-    np.testing.assert_allclose(
-        figure_1.data[2].y,
-        [230.0, 230.0],
-    )
-    np.testing.assert_allclose(
-        figure_1.data[3].y,
-        [231.0, 233.0],
-    )
-
-
-@pytest.mark.parametrize(
-    "multiplier",
-    [None, -1, np.nan, np.inf],
-)
-def test_invalid_sigma_multiplier_hides_comparison(multiplier):
-    """Reject invalid multiplier values before calculating bounds."""
-    nodes = initialize_array(
-        "sym_output",
-        "node",
-        (1, 1),
-    )
-    nodes["id"] = 10
-    nodes["u"][0, 0] = 231.0
-
-    with patch(
-        f"{_CALLBACK_PATH}.get_output_data",
-        return_value={ComponentType.node: nodes},
-    ):
-        figure, graph_style, controls_style = cell_selection_graph(
-            _VOLTAGE_SELECTION,
-            multiplier,
-        )
-
-    assert figure == go.Figure()
-    assert graph_style == {"display": "none"}
-    assert controls_style == {"display": "block"}
+    assert style == {"display": "block"}
+    assert len(figure.data) == 4
+    assert figure.data[1].name == "Measurement +/- 3 sigma"
+    np.testing.assert_allclose(figure.data[0].y, [224.0, 224.0])
+    np.testing.assert_allclose(figure.data[1].y, [236.0, 236.0])
+    np.testing.assert_allclose(figure.data[2].y, [230.0, 230.0])
+    np.testing.assert_allclose(figure.data[3].y, [231.0, 233.0])
 
 
 @pytest.mark.parametrize(
@@ -675,19 +536,17 @@ def test_voltage_comparison_hides_when_network_selection_cleared():
         "column": "u_measured",
     }
 
-    figure, graph_style, controls_style = cell_selection_graph(
+    figure, graph_style = cell_selection_graph(
         selected_cell,
-        2.0,
         [],
         [],
     )
 
     assert len(figure.data) == 0
     assert graph_style == {"display": "none"}
-    assert controls_style == {"display": "none"}
 
 
-def test_voltage_comparison_falls_back_for_asymmetric_node_output():
+def test_voltage_comparison_falls_back_for_asymmetric_node_output(voltage_sensor_grid):
     """Asymmetric node output must not enter the symmetric comparison."""
     nodes = initialize_array(
         "asym_output",
@@ -709,6 +568,7 @@ def test_voltage_comparison_falls_back_for_asymmetric_node_output():
     updates["u_measured"][:, 0] = [230.0, 232.0]
 
     with (
+        patch(f"{_CALLBACK_PATH}.get_grid", return_value=voltage_sensor_grid),
         patch(
             f"{_CALLBACK_PATH}.get_output_data",
             return_value={ComponentType.node: nodes},
@@ -718,13 +578,11 @@ def test_voltage_comparison_falls_back_for_asymmetric_node_output():
             return_value={ComponentType.sym_voltage_sensor: updates},
         ),
     ):
-        figure, graph_style, controls_style = cell_selection_graph(
+        figure, graph_style = cell_selection_graph(
             _VOLTAGE_SELECTION,
-            2.0,
         )
 
     assert graph_style == {"display": "block"}
-    assert controls_style == {"display": "none"}
     assert len(figure.data) == 1
 
     np.testing.assert_array_equal(
@@ -735,3 +593,103 @@ def test_voltage_comparison_falls_back_for_asymmetric_node_output():
         figure.data[0].y,
         [230.0, 232.0],
     )
+
+
+@pytest.mark.parametrize(
+    ("attribute", "quantity", "unit", "series"),
+    [
+        ("p_measured", "active power", "W", ([10.0, 12.0], [9.0, 11.0], [1.0, 2.0])),
+        ("q_measured", "reactive power", "var", ([5.0, 7.0], [4.0, 8.0], [0.5, 1.0])),
+    ],
+)
+def test_power_selection_comparison_with_sigma(attribute, quantity, unit, series):
+    """Selecting source-terminal power shows measured, calculated and sigma bands."""
+    measured, estimated, sigma = series
+    source = initialize_array("sym_output", "source", (2, 1))
+    source["id"] = 10
+    source[attribute[0]][:, 0] = estimated
+    comparison = SimpleNamespace(
+        scenario_indices=np.array([0, 1]),
+        measured=np.array(measured),
+        estimated=np.array(estimated),
+        sigma=np.array(sigma),
+    )
+    selected = {"group": "sym_power_sensor", "id": 201, "column": attribute}
+    with (
+        patch(f"{_CALLBACK_PATH}.get_output_data", return_value={ComponentType.source: source}),
+        patch(f"{_CALLBACK_PATH}.get_grid"),
+        patch(f"{_CALLBACK_PATH}.get_update_data"),
+        patch(f"{_CALLBACK_PATH}.get_symmetric_power_comparison", return_value=comparison) as get_comparison,
+    ):
+        figure, style = cell_selection_graph(selected)
+
+    assert style == {"display": "block"}
+    assert len(figure.data) == 4
+    np.testing.assert_allclose(figure.data[2].y, measured)
+    np.testing.assert_allclose(figure.data[3].y, estimated)
+    np.testing.assert_allclose(figure.data[0].y, np.array(measured) - 3 * np.array(sigma))
+    np.testing.assert_allclose(figure.data[1].y, np.array(measured) + 3 * np.array(sigma))
+    assert figure.layout.meta["comparison_type"] == "sym_power_sensor"
+    assert figure.layout.meta["measurement_attribute"] == attribute
+    assert quantity in figure.layout.title.text
+    assert unit in figure.layout.yaxis.title.text
+    assert get_comparison.call_args.kwargs["measurement_attribute"] == attribute
+
+
+@pytest.mark.parametrize("attribute", ["p_measured", "q_measured"])
+def test_power_selection_without_sigma_shows_two_traces(attribute):
+    """Missing sigma does not suppress measured and calculated power."""
+    source = initialize_array("sym_output", "source", (2, 1))
+    source["id"] = 10
+    comparison = SimpleNamespace(
+        scenario_indices=np.array([0, 1]),
+        measured=np.array([10.0, 12.0]),
+        estimated=np.array([9.0, 11.0]),
+        sigma=None,
+    )
+    with (
+        patch(f"{_CALLBACK_PATH}.get_output_data", return_value={ComponentType.source: source}),
+        patch(f"{_CALLBACK_PATH}.get_grid"),
+        patch(f"{_CALLBACK_PATH}.get_update_data"),
+        patch(f"{_CALLBACK_PATH}.get_symmetric_power_comparison", return_value=comparison),
+    ):
+        figure, style = cell_selection_graph({"group": "sym_power_sensor", "id": 201, "column": attribute})
+    assert style == {"display": "block"}
+    assert len(figure.data) == 2
+    np.testing.assert_allclose(figure.data[0].y, [10.0, 12.0])
+    np.testing.assert_allclose(figure.data[1].y, [9.0, 11.0])
+    assert "sigma" not in figure.layout.meta
+
+
+def test_power_selection_falls_back_when_source_output_missing():
+    """Preserve the existing measurement-series graph without source output."""
+    updates = initialize_array("update", "sym_power_sensor", (2, 1))
+    updates["id"] = 201
+    updates["p_measured"][:, 0] = [10.0, 12.0]
+    with (
+        patch(f"{_CALLBACK_PATH}.get_output_data", return_value=None),
+        patch(f"{_CALLBACK_PATH}.get_update_data", return_value={ComponentType.sym_power_sensor: updates}),
+    ):
+        figure, style = cell_selection_graph({"group": "sym_power_sensor", "id": 201, "column": "p_measured"})
+    assert style == {"display": "block"}
+    assert len(figure.data) == 1
+    np.testing.assert_allclose(figure.data[0].y, [10.0, 12.0])
+
+
+def test_power_selection_unsupported_terminal_falls_back():
+    """An unsupported terminal mapping leaves the ordinary attribute plot available."""
+    source = initialize_array("sym_output", "source", (2, 1))
+    source["id"] = 10
+    updates = initialize_array("update", "sym_power_sensor", (2, 1))
+    updates["id"] = 201
+    updates["p_measured"][:, 0] = [10.0, 12.0]
+    with (
+        patch(f"{_CALLBACK_PATH}.get_output_data", return_value={ComponentType.source: source}),
+        patch(f"{_CALLBACK_PATH}.get_update_data", return_value={ComponentType.sym_power_sensor: updates}),
+        patch(f"{_CALLBACK_PATH}.get_grid"),
+        patch(f"{_CALLBACK_PATH}.get_symmetric_power_comparison", side_effect=NotImplementedError),
+    ):
+        figure, style = cell_selection_graph({"group": "sym_power_sensor", "id": 201, "column": "p_measured"})
+    assert style == {"display": "block"}
+    assert len(figure.data) == 1
+    np.testing.assert_allclose(figure.data[0].y, [10.0, 12.0])

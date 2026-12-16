@@ -9,11 +9,11 @@ from unittest.mock import patch
 
 from dash import no_update
 
-from power_grid_model_ds._core.visualizer.callbacks.element_selection import (
+from power_grid_model_ds._core.visualizer.callbacks.retained_attributes import (
     update_retained_graph_selections,
 )
 
-_CALLBACK_PATH = "power_grid_model_ds._core.visualizer.callbacks.element_selection.callback_context"
+_CALLBACK_PATH = "power_grid_model_ds._core.visualizer.callbacks.retained_attributes.callback_context"
 
 SENSOR_A = {
     "group": "sym_voltage_sensor",
