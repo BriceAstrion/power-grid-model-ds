@@ -121,7 +121,7 @@ SELECTION_GRAPH_HTML = html.Div(
                                     ],
                                     id="sigma-guidance-details",
                                     open=False,
-                                    style={"position": "relative", "flexShrink": "0"},
+                                    style={"marginLeft": "10px", "position": "relative", "flexShrink": "0"},
                                 ),
                             ],
                             id="voltage-comparison-uncertainty-note",
@@ -129,7 +129,7 @@ SELECTION_GRAPH_HTML = html.Div(
                                 "display": "none",
                                 "alignItems": "center",
                                 "justifyContent": "flex-end",
-                                "columnGap": "16px",
+                                "columnGap": "6px",
                                 "rowGap": "8px",
                                 "flexWrap": "wrap",
                                 "fontSize": "14px",
@@ -188,9 +188,9 @@ SELECTION_GRAPH_HTML = html.Div(
                             id="sigma-multiplier",
                             type="number",
                             min=0,
-                            step=0.5,
+                            step=0.1,
                             value=3.0,
-                            debounce=True,
+                            debounce=False,
                             style={"width": "100px", "padding": "6px 8px"},
                         ),
                     ],
@@ -213,13 +213,6 @@ SELECTION_GRAPH_HTML = html.Div(
                 style={"display": "none"},
             ),
             style={"display": "none"},
-        ),
-        dcc.Interval(
-            id="sigma-guidance-timer",
-            interval=5000,
-            n_intervals=0,
-            max_intervals=1,
-            disabled=True,
         ),
         html.Div(
             [
@@ -253,9 +246,22 @@ SELECTION_GRAPH_HTML = html.Div(
                         "justifyContent": "space-between",
                         "alignItems": "center",
                         "gap": "16px",
-                        "marginBottom": "16px",
+                        "marginBottom": "0",
                         "flexWrap": "wrap",
                     },
+                ),
+                dcc.Checklist(
+                    id="combine-residuals",
+                    options=[],
+                    value=[],
+                    labelStyle={
+                        "display": "flex",
+                        "alignItems": "center",
+                        "gap": "8px",
+                        "minHeight": "44px",
+                        "cursor": "pointer",
+                    },
+                    inputStyle={"width": "19px", "height": "19px"},
                 ),
                 html.Div(
                     id="retained-graphs-container",
@@ -326,7 +332,7 @@ def update_voltage_comparison_guidance(
         "display": "flex",
         "alignItems": "center",
         "justifyContent": "flex-end",
-        "columnGap": "16px",
+        "columnGap": "6px",
         "rowGap": "8px",
         "flexWrap": "wrap",
         "fontSize": "14px",
@@ -353,34 +359,6 @@ def update_voltage_comparison_guidance(
     if retained_selections is not None:
         graph_visible = controls_visible
     return hidden, note_visible if graph_visible else hidden
-
-
-@callback(
-    Output("sigma-guidance-timer", "n_intervals"),
-    Output("sigma-guidance-timer", "disabled"),
-    Input("selected-selection-cell", "data"),
-    Input("retained-graph-selections", "data"),
-)
-def restart_sigma_guidance_timer(selected_cell, retained_selections=None):
-    """Restart the five-second guidance window for a new measurement selection."""
-    is_voltage_measurement = _is_measurement_comparison_selection(selected_cell)
-    if retained_selections is not None:
-        is_voltage_measurement = any(_is_measurement_comparison_selection(item) for item in retained_selections)
-    return 0, not is_voltage_measurement
-
-
-@callback(
-    Output("sigma-guidance-details", "open"),
-    Input("selected-selection-cell", "data"),
-    Input("sigma-guidance-timer", "n_intervals"),
-    Input("retained-graph-selections", "data"),
-)
-def update_sigma_guidance_expansion(selected_cell, n_intervals, retained_selections=None):
-    """Expand on selection, collapse after five seconds; allow manual reopening."""
-    is_voltage_measurement = _is_measurement_comparison_selection(selected_cell)
-    if retained_selections is not None:
-        is_voltage_measurement = any(_is_measurement_comparison_selection(item) for item in retained_selections)
-    return is_voltage_measurement and n_intervals == 0
 
 
 _MULTIPLIER_INPUT_STYLE = {"width": "100px", "padding": "6px 8px"}

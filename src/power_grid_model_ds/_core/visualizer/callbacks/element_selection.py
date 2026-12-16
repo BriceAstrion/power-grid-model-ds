@@ -44,6 +44,7 @@ from power_grid_model_ds._core.visualizer.measurement_comparison import (
     get_symmetric_power_comparison,
     get_symmetric_voltage_comparison,
 )
+from power_grid_model_ds._core.visualizer.residual_groups import combined_card, group_options, group_residuals
 from power_grid_model_ds._core.visualizer.scenario_selection import (
     get_component_state,
     get_effective_component_state,
@@ -822,17 +823,31 @@ def _create_attribute_graph(comp_type: ComponentType, component_id: int, column:
 
 @callback(
     Output("retained-graphs-container", "children"),
+    Output("combine-residuals", "options"),
+    Output("combine-residuals", "value"),
     Input("retained-graph-selections", "data"),
     Input("retained-uncertainty-hidden", "data"),
+    Input("combine-residuals", "value"),
     State("valid-sigma-multiplier", "data"),
 )
-def render_retained_workspace(retained_selections, hidden_diagnostics, sigma_multiplier):
-    """Rebuild cards only when their membership or diagnostic visibility changes."""
-    return render_retained_graphs(retained_selections, sigma_multiplier, hidden_diagnostics)
+def render_retained_workspace(retained_selections, hidden_diagnostics, selected, sigma_multiplier):
+    """Keep the combination choices in sync with the visible diagnostics."""
+    prepared = _prepare_cards(retained_selections, sigma_multiplier, hidden_diagnostics)
+    groups = group_residuals(prepared, get_grid()) if len(prepared) > 1 else {}
+    options, active = group_options(groups, selected)
+    combined = {row.key for q in active for row in groups[q]}
+    overlays = [combined_card(q, groups[q]) for q in active]
+    return overlays + retained_uncertainty_integration.render_cards(prepared, combined), options, active
 
 
 def render_retained_graphs(retained_selections, sigma_multiplier, hidden_diagnostics=None):
-    """Render retained selections independently of Cytoscape selection."""
+    """Render the default separate view."""
+    return retained_uncertainty_integration.render_cards(
+        _prepare_cards(retained_selections, sigma_multiplier, hidden_diagnostics), set()
+    )
+
+
+def _prepare_cards(retained_selections, sigma_multiplier, hidden_diagnostics):
     if not retained_selections:
         return []
     cards = []
@@ -844,16 +859,14 @@ def render_retained_graphs(retained_selections, sigma_multiplier, hidden_diagnos
         component_id = selection.get("id")
         if not isinstance(component_id, int) or isinstance(component_id, bool):
             continue
-        cards.append(_render_retained_graph_card(index, selection, sigma_multiplier, hidden_diagnostics))
+        figure, style, _ = cell_selection_graph(selection, sigma_multiplier)
+        diagnostic = retained_uncertainty_integration.render_diagnostic(figure, style, selection, hidden_diagnostics)
+        cards.append(
+            retained_uncertainty_integration.PreparedCard(
+                index, selection, figure, style, diagnostic, retained_uncertainty_integration.measurement_key(selection)
+            )
+        )
     return cards
-
-
-def _render_retained_graph_card(index, selection, sigma_multiplier, hidden_diagnostics=None):
-    """Calculate the selected graph and delegate retained card presentation."""
-    figure, graph_style, _ = cell_selection_graph(selection, sigma_multiplier)
-    return retained_uncertainty_integration.render_retained_graph_card(
-        index, selection, figure, graph_style, hidden_diagnostics
-    )
 
 
 def _add_attribute_traces(

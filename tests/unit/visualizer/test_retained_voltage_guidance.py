@@ -16,8 +16,6 @@ from power_grid_model_ds._core.visualizer.callbacks.element_selection import (
     cell_selection_graph,
 )
 from power_grid_model_ds._core.visualizer.layout.selection_output import (
-    restart_sigma_guidance_timer,
-    update_sigma_guidance_expansion,
     update_voltage_comparison_guidance,
 )
 
@@ -77,13 +75,6 @@ def test_invalid_multiplier_keeps_controls_and_shows_error(voltage_data):  # noq
     error, note = update_voltage_comparison_guidance(None, -1, HIDDEN, controls, [VOLTAGE])
     assert error["display"] == "flex"
     assert note == HIDDEN
-
-
-def test_timer_uses_retained_voltage_selection():
-    assert restart_sigma_guidance_timer(None, [VOLTAGE]) == (0, False)
-    assert update_sigma_guidance_expansion(None, 0, [VOLTAGE]) is True
-    assert update_sigma_guidance_expansion(None, 1, [VOLTAGE]) is False
-    assert restart_sigma_guidance_timer(None, []) == (0, True)
 
 
 def test_unsupported_output_does_not_enable_controls():

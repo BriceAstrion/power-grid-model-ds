@@ -4,6 +4,9 @@
 
 """F15 uncertainty diagnostics within F14's retained-graph workspace."""
 
+from typing import NamedTuple
+
+import plotly.graph_objects as go
 from dash import ALL, Input, Output, State, callback, callback_context, dcc, html
 from dash.exceptions import PreventUpdate
 from power_grid_model import ComponentType
@@ -18,6 +21,28 @@ from power_grid_model_ds._core.visualizer.graph_action_styles import (
 from power_grid_model_ds._core.visualizer.uncertainty_diagnostic_plot import (
     create_uncertainty_diagnostic_figure,
 )
+
+
+class PreparedCard(NamedTuple):
+    """Build the comparison and diagnostic once per retained selection."""
+
+    index: int
+    selection: dict
+    figure: go.Figure
+    style: dict
+    diagnostic: list
+    key: str | None
+
+
+def render_cards(prepared, combined):
+    """Retain measurement and removal controls when a residual moves above."""
+    cards = []
+    for card in prepared:
+        content = card.diagnostic
+        if card.key in combined:
+            content = [_diagnostic_header(card.key, "Residual shown above")]
+        cards.append(render_retained_graph_card(card.index, card.selection, card.figure, card.style, content))
+    return cards
 
 
 def measurement_key(selection):
@@ -64,32 +89,32 @@ def render_diagnostic(figure, graph_style, selection, hidden_diagnostics=None):
         )
     except ValueError:
         return []
-    return [
-        html.Div(
-            [
-                html.H6("Normalized residual"),
-                html.Button(
-                    [html.I(className="fa-solid fa-xmark", style={"marginRight": "8px"}), "Remove normalized residual"],
-                    id={"type": "remove-retained-uncertainty", "key": key},
-                    n_clicks=0,
-                    className="btn btn-outline-danger",
-                    style=GRAPH_ACTION_BUTTON_STYLE,
-                    title="Remove this normalized residual graph without removing the measurement graph",
-                ),
-            ],
-            style=GRAPH_ACTION_HEADER_STYLE,
-        ),
-        dcc.Graph(figure=diagnostic, config={"displaylogo": False}),
-    ]
+    return [_diagnostic_header(key, "Normalized residual"), dcc.Graph(figure=diagnostic, config={"displaylogo": False})]
 
 
-def render_retained_graph_card(index, selection, figure, graph_style, hidden_diagnostics=None):
+def _diagnostic_header(key, title):
+    return html.Div(
+        [
+            html.H6(title),
+            html.Button(
+                [html.I(className="fa-solid fa-xmark", style={"marginRight": "8px"}), "Remove normalized residual"],
+                id={"type": "remove-retained-uncertainty", "key": key},
+                n_clicks=0,
+                className="btn btn-outline-danger",
+                style=GRAPH_ACTION_BUTTON_STYLE,
+                title="Remove this normalized residual graph without removing the measurement graph",
+            ),
+        ],
+        style=GRAPH_ACTION_HEADER_STYLE,
+    )
+
+
+def render_retained_graph_card(index, selection, figure, graph_style, diagnostic_content):
     """Create a retained graph card with a working Remove button."""
-    diagnostic_content = render_diagnostic(figure, graph_style, selection, hidden_diagnostics)
     title = f"{selection['group']} | ID {selection['id']} | {selection['column']}"
     remove_label = (
         "Remove measurement + normalized residual"
-        if any(isinstance(item, dcc.Graph) for item in diagnostic_content)
+        if any(isinstance(item, (dcc.Graph, html.Div)) for item in diagnostic_content)
         else "Remove"
     )
     if graph_style.get("display") == "none":

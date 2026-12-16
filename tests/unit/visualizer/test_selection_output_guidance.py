@@ -10,8 +10,6 @@ import pytest
 
 from power_grid_model_ds._core.visualizer.layout.selection_output import (
     SELECTION_GRAPH_HTML,
-    restart_sigma_guidance_timer,
-    update_sigma_guidance_expansion,
     update_sigma_multiplier_input_style,
     update_voltage_comparison_guidance,
 )
@@ -26,7 +24,7 @@ NOTE_VISIBLE = {
     "display": "flex",
     "alignItems": "center",
     "justifyContent": "flex-end",
-    "columnGap": "16px",
+    "columnGap": "6px",
     "rowGap": "8px",
     "flexWrap": "wrap",
     "fontSize": "14px",
@@ -52,7 +50,7 @@ ERROR_VISIBLE = {
 }
 
 
-def test_guidance_layout_and_timer():
+def test_guidance_layout_with_manual_help():
     controls = next(
         child for child in SELECTION_GRAPH_HTML.children if getattr(child, "id", None) == "sigma-multiplier-controls"
     )
@@ -66,7 +64,7 @@ def test_guidance_layout_and_timer():
 
     note = header.children[1]
     assert note.id == "voltage-comparison-uncertainty-note"
-    assert note.style["columnGap"] == "16px"
+    assert note.style["columnGap"] == "6px"
     assert "do not establish result validity" in note.children[1].children
 
     details = note.children[2]
@@ -90,13 +88,12 @@ def test_guidance_layout_and_timer():
     assert sigma_input.id == "sigma-multiplier"
     assert len(input_row.children) == 1
 
-    timer = next(
-        child for child in SELECTION_GRAPH_HTML.children if getattr(child, "id", None) == "sigma-guidance-timer"
-    )
-    assert timer.id == "sigma-guidance-timer"
-    assert timer.interval == 5000
-    assert timer.max_intervals == 1
-    assert timer.disabled is True
+    assert details.open is False
+    assert sigma_input.type == "number"
+    assert sigma_input.step == 0.1
+    assert sigma_input.min == 0
+    assert header.style["columnGap"] == "24px"
+    assert all(getattr(item, "id", None) != "sigma-guidance-timer" for item in SELECTION_GRAPH_HTML.children)
 
 
 @pytest.mark.parametrize("multiplier", [0, 1, 2.0, 3.5])
@@ -119,9 +116,6 @@ def test_invalid_multiplier_shows_error(multiplier):
 def test_other_selection_hides_guidance(cell):
     assert update_voltage_comparison_guidance(cell, -1, VISIBLE, VISIBLE) == (HIDDEN, HIDDEN)
 
-    assert restart_sigma_guidance_timer(cell) == (0, True)
-    assert update_sigma_guidance_expansion(cell, 0) is False
-
 
 def test_hidden_controls_hide_guidance():
     assert update_voltage_comparison_guidance(VOLTAGE_CELL, -1, HIDDEN, HIDDEN) == (HIDDEN, HIDDEN)
@@ -129,15 +123,6 @@ def test_hidden_controls_hide_guidance():
 
 def test_hidden_graph_hides_note():
     assert update_voltage_comparison_guidance(VOLTAGE_CELL, 2, HIDDEN, VISIBLE) == (HIDDEN, HIDDEN)
-
-
-def test_new_voltage_selection_starts_five_second_timer():
-    assert restart_sigma_guidance_timer(VOLTAGE_CELL) == (0, False)
-    assert update_sigma_guidance_expansion(VOLTAGE_CELL, 0) is True
-
-
-def test_timer_collapses_details():
-    assert update_sigma_guidance_expansion(VOLTAGE_CELL, 1) is False
 
 
 def test_ordinary_attribute_graph_does_not_show_note():
@@ -179,21 +164,6 @@ def test_retained_voltage_selection_keeps_guidance_and_validation():
     assert update_voltage_comparison_guidance(None, 2.0, HIDDEN, VISIBLE, retained) == (HIDDEN, NOTE_VISIBLE)
     assert update_voltage_comparison_guidance(None, -1, HIDDEN, VISIBLE, retained) == (ERROR_VISIBLE, HIDDEN)
     assert update_sigma_multiplier_input_style(None, -1, VISIBLE, retained)["border"] == "2px solid #b42318"
-    assert restart_sigma_guidance_timer(None, retained) == (0, False)
-    assert update_sigma_guidance_expansion(None, 0, retained) is True
-    assert update_sigma_guidance_expansion(None, 1, retained) is False
-
-
-def test_non_voltage_retained_selection_does_not_start_guidance_timer():
-    retained = [{"group": "node", "id": 1, "column": "u_rated"}]
-    assert restart_sigma_guidance_timer(None, retained) == (0, True)
-    assert update_sigma_guidance_expansion(None, 0, retained) is False
-
-
-def test_power_selection_starts_guidance_timer():
-    assert restart_sigma_guidance_timer(POWER_P_CELL) == (0, False)
-    assert restart_sigma_guidance_timer(POWER_Q_CELL) == (0, False)
-    assert update_sigma_guidance_expansion(POWER_P_CELL, 0) is True
 
 
 def test_power_multiplier_highlights_invalid_value():
