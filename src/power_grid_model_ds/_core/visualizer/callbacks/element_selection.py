@@ -12,6 +12,7 @@ from dash.exceptions import PreventUpdate
 from power_grid_model import ComponentType
 
 from power_grid_model_ds._core.model.grids.base import Grid
+from power_grid_model_ds._core.visualizer import residual_groups as residuals
 from power_grid_model_ds._core.visualizer.callbacks.sigma_multiplier import (
     has_sigma_comparison_metadata,
     is_valid_sigma_multiplier,
@@ -29,11 +30,12 @@ from power_grid_model_ds._core.visualizer.layout.selection_output import (
 from power_grid_model_ds._core.visualizer.measurement_comparison import (
     MeasurementComparison,
     VoltageComparison,
+    get_symmetric_current_comparison,
     get_symmetric_power_comparison,
     get_symmetric_voltage_angle_comparison,
     get_symmetric_voltage_comparison,
 )
-from power_grid_model_ds._core.visualizer.residual_groups import combined_card, eligible_groups, measurement_node
+from power_grid_model_ds._core.visualizer.residual_groups import measurement_node
 from power_grid_model_ds._core.visualizer.server_state import get_grid, get_output_data, get_update_data
 from power_grid_model_ds._core.visualizer.uncertainty_diagnostic_plot import create_uncertainty_diagnostic_figure
 from power_grid_model_ds.arrays import IdArray
@@ -254,45 +256,40 @@ def _get_voltage_angle_comparison_figure(sensor_id: int) -> go.Figure | None:
 def _get_power_comparison_figure(
     sensor_id: int, measurement_attribute: str, sigma_multiplier: float = 3.0
 ) -> go.Figure | None:
-    """Build a source-terminal symmetric power comparison."""
-    if measurement_attribute not in ("p_measured", "q_measured"):
+    """Compare a scalar measurement on the selected terminal."""
+    if measurement_attribute not in ("p_measured", "q_measured", "i_measured", "i_angle_measured"):
         return None
-
     output_data = get_output_data()
-    if output_data is None or ComponentType.source not in output_data:
+    if output_data is None:
         return None
-
-    source_output = output_data[ComponentType.source]
-    quantity = measurement_attribute[0]
-    if not _has_scalar_batch_fields(source_output, {"id", quantity}, quantity):
-        return None
-
+    current = measurement_attribute.startswith("i")
+    group = "sym_current_sensor" if current else "sym_power_sensor"
+    reader = get_symmetric_current_comparison if current else get_symmetric_power_comparison
     try:
-        comparison = get_symmetric_power_comparison(
+        comparison = reader(
             grid=get_grid(),
             update_data=get_update_data(),
             output_data=output_data,
             sensor_id=sensor_id,
             measurement_attribute=measurement_attribute,
         )
-    except NotImplementedError:
-        # Other terminal mappings are outside the scope of PR5.
+    except (NotImplementedError, ValueError, KeyError, AttributeError):
         return None
-
-    quantity_label = "active power" if quantity == "p" else "reactive power"
+    quantity_label = residuals.QUANTITIES[measurement_attribute].lower()
+    unit = {"p_measured": "W", "q_measured": "var", "i_measured": "A", "i_angle_measured": "rad"}[measurement_attribute]
     figure = create_measurement_comparison_figure(
         comparison,
         ComparisonPlotOptions(
-            title=f"sym_power_sensor - {quantity_label} comparison - id={sensor_id}",
+            title=f"{group} - {quantity_label} comparison - id={sensor_id}",
             quantity=quantity_label,
-            unit="W" if quantity == "p" else "var",
+            unit=unit,
             sensor_id=sensor_id,
-            comparison_type=ComponentType.sym_power_sensor.value,
+            comparison_type=group,
             measurement_attribute=measurement_attribute,
         ),
         sigma_multiplier=sigma_multiplier,
     )
-    figure.layout.meta["node_id"] = measurement_node(get_grid(), "sym_power_sensor", sensor_id)
+    figure.layout.meta["node_id"] = measurement_node(get_grid(), group, sensor_id)
     return figure
 
 
@@ -407,7 +404,9 @@ def cell_selection_graph(
         if comparison_figure is not None:
             return comparison_figure, visible
 
-    if comp_type == ComponentType.sym_power_sensor and column_id in ("p_measured", "q_measured"):
+    if (comp_type == ComponentType.sym_power_sensor and column_id in ("p_measured", "q_measured")) or (
+        comp_type == ComponentType.sym_current_sensor and column_id in ("i_measured", "i_angle_measured")
+    ):
         comparison_figure = _get_power_comparison_figure(pgm_id, column_id, sigma_multiplier)
         if comparison_figure is not None:
             return comparison_figure, visible
@@ -664,6 +663,8 @@ def _measurement_identity(selected_cell):
         (ComponentType.sym_voltage_sensor.value, "u_measured"),
         (ComponentType.sym_power_sensor.value, "p_measured"),
         (ComponentType.sym_power_sensor.value, "q_measured"),
+        ("sym_current_sensor", "i_measured"),
+        ("sym_current_sensor", "i_angle_measured"),
     }
     if (group, attribute) not in allowed:
         return None
@@ -865,16 +866,31 @@ def retain_uncertainty_diagnostics(
 @callback(
     Output("retained-uncertainty-section", "style"),
     Output("retained-uncertainty-list", "children"),
+    *residuals.toolbar_outputs(),
+    *residuals.picker_outputs(),
     Input("retained-uncertainty-store", "data"),
-    Input("combine-residuals", "value"),
+    *[Input(f"toggle-{q}", "n_clicks") for q in residuals.QUANTITIES],
+    *[Input(f"pick-{q}", "value") for q in residuals.QUANTITIES],
+    State("combined-quantities", "data"),
 )
-def render_retained_uncertainty_diagnostics(entries, selected=None):
-    """Render each comparison with its own independently removable diagnostic."""
+def update_residual_toolbar(entries, *args):
+    """Keep retained measurements and quantity selections in sync."""
+    selected = residuals.toggle_quantity(args[-1], callback_context.triggered_id)
+    return render_retained_uncertainty_diagnostics(entries, selected, args[len(residuals.QUANTITIES) : -1])
+
+
+def render_retained_uncertainty_diagnostics(entries, selected=None, choices=None):
+    """Keep each unselected diagnostic with its measurement."""
+    cards, combined, options, active, controls = residuals.prepare_overlays(entries, selected, choices)
+    result = _retained_cards(entries, cards, combined)
+    if choices is None:
+        return result
+    return *result, *residuals.toolbar_state(options, active), *controls
+
+
+def _retained_cards(entries, cards, combined):
     if not entries:
         return {"display": "none"}, []
-    groups = {q: rows for q, rows in eligible_groups(entries).items() if q in (selected or [])}
-    cards = [combined_card(q, rows) for q, rows in groups.items()]
-    combined = {row[3]["key"] for rows in groups.values() for row in rows}
     for item in entries:
         key = item.get("key")
         comparison = item.get("comparison")
