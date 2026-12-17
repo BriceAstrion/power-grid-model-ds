@@ -252,7 +252,7 @@ SELECTION_GRAPH_HTML = html.Div(
                     },
                 ),
                 residual_toolbar(),
-                *[residual_picker(q) for q in QUANTITIES],
+                html.Div([residual_picker(q) for q in QUANTITIES], className="residual-pickers"),
                 html.Div(
                     id="retained-graphs-container",
                     children=[],

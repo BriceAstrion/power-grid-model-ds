@@ -8,7 +8,7 @@ from collections import defaultdict
 from typing import Any, NamedTuple
 
 import numpy as np
-from dash import Output, dcc, html
+from dash import Input, Output, clientside_callback, dcc, html
 
 from power_grid_model_ds._core.visualizer.measurement_comparison import sensor_terminal
 
@@ -158,7 +158,7 @@ def residual_picker(quantity):
                 multi=True,
                 options=[],
                 value=[],
-                placeholder="All sensors · select a subset",
+                placeholder="All sensors selected",
             ),
             html.Small(id=f"hint-{quantity}", role="status"),
         ],
@@ -179,7 +179,12 @@ def select_residuals(groups, active, choices):
         selected_keys = set(requested or []) if len(rows) > _PAIR_SIZE else set()
         chosen = [row for row in rows if row.key in selected_keys]
         subset = chosen or rows
-        hint = f"Comparing {len(subset)} of {len(rows)}." + (" Clear the selection to include all." if chosen else "")
+        if rows and len(subset) == len(rows):
+            hint = f"Comparing all {len(rows)} sensors."
+        else:
+            hint = f"Comparing {len(subset)} of {len(rows)} sensors."
+            if chosen:
+                hint += " Clear the selection to include all."
         if len({row.node for row in subset}) > 1:
             overlays.append(combined_card(quantity, subset))
             combined.update(row.key for row in subset)
@@ -232,3 +237,55 @@ def _series(diagnostic, key, label, index, color):
         trace["marker"] = {**source.get("marker", {}), "color": color}
         trace["hovertemplate"] = f"<b>{label}</b><br>" + source.get("hovertemplate", "")
         yield trace
+
+
+def residual_picker_class(options, selected):
+    """Summarise complete selections without changing selected values."""
+    available = {option["value"] for option in options or []}
+    chosen = set(selected or [])
+
+    if available and chosen == available:
+        return "residual-picker residual-picker-all-selected"
+
+    return "residual-picker"
+
+
+def update_residual_picker_summary(*values):
+    """Update each sensor selector independently."""
+    count = len(QUANTITIES)
+    options = values[:count]
+    selections = values[count:]
+
+    return [residual_picker_class(available, selected) for available, selected in zip(options, selections, strict=True)]
+
+
+# Keep dropdown presentation independent of server-side graph updates.
+clientside_callback(
+    """
+    function (...values) {
+        const count = values.length / 2;
+        const options = values.slice(0, count);
+        const selections = values.slice(count);
+
+        return options.map((items, index) => {
+            const available = new Set(
+                (items || []).map(item => item.value)
+            );
+
+            const chosen = new Set(selections[index] || []);
+
+            const allSelected =
+                available.size > 0 &&
+                chosen.size === available.size &&
+                [...available].every(value => chosen.has(value));
+
+            return allSelected
+                ? "residual-picker residual-picker-all-selected"
+                : "residual-picker";
+        });
+    }
+    """,
+    [Output(f"filter-{q}", "className") for q in QUANTITIES],
+    [Input(f"pick-{q}", "options") for q in QUANTITIES],
+    [Input(f"pick-{q}", "value") for q in QUANTITIES],
+)
