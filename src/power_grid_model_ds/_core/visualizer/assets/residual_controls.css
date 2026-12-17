@@ -4,16 +4,105 @@
  * SPDX-License-Identifier: MPL-2.0
  */
 
-/* Dash applies labelStyle to the text span. Centre the two sibling spans together. */
-#combine-residuals label {
+#combine-residuals:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font: 1rem/1.35 system-ui, sans-serif;
+    color: #29364a;
+    margin: 8px 0;
+}
+
+#combine-residuals strong {
+    margin-right: 6px;
+    font-weight: 600;
+}
+
+#combine-residuals button:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 42px;
+    padding: 7px 15px;
+    border-radius: 22px;
+    border: 1px solid #8794a7;
+    background: white;
+    color: #263650;
+    cursor: pointer;
+    font: 500 0.9375rem/1.35 system-ui, sans-serif;
+}
+
+#combine-residuals button:hover {
+    background: #f0ebfb;
+    border-color: #6539a3;
+}
+
+#combine-residuals button[aria-pressed="true"] {
+    background: #603499;
+    color: white;
+    border-color: #603499;
+}
+
+#combine-residuals button[aria-pressed="true"]::before {
+    content: "✓";
+    font-weight: 700;
+}
+
+#combine-residuals button:focus-visible {
+    outline: 3px solid #005fcc;
+    outline-offset: 3px;
+}
+
+#sigma-multiplier-input[type="number"] {
+    appearance: textfield;
+    /* Override the inline padding supplied by the validation callback. */
+    padding-right: 5px !important;
+}
+
+#sigma-multiplier-input[type="number"]:focus {
+    appearance: auto;
+    outline: none;
+}
+
+#sigma-multiplier-input:not(:focus)::-webkit-inner-spin-button,
+#sigma-multiplier-input:not(:focus)::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+#sigma-multiplier-input:focus::-webkit-inner-spin-button {
+    -webkit-appearance: auto;
+    opacity: 1;
+}
+
+#retained-uncertainty-list:not(:empty) {
+    padding-top: 16px;
+}
+
+.residual-picker {
+    max-width: 46rem;
+    padding: 4px 0 8px;
+}
+
+.residual-picker label {
+    font-weight: 600;
+}
+
+.residual-picker small {
+    display: block;
+    margin-top: 4px;
+    color: #424b55;
+}
+
+/* Centre the native checkbox and label within the same sensor row. */
+.residual-picker .dash-dropdown-option {
     display: flex;
     align-items: center;
     column-gap: 8px;
-    min-height: 44px;
-    cursor: pointer;
 }
 
-#combine-residuals .dash-options-list-option-wrapper {
+.residual-picker .dash-dropdown-option .dash-options-list-option-wrapper {
     display: flex;
     align-items: center;
     align-self: center;
@@ -22,12 +111,6 @@
     padding: 0;
 }
 
-#combine-residuals input[type="checkbox"] {
+.residual-picker .dash-dropdown-option input[type="checkbox"] {
     margin: 0;
-}
-
-#combine-residuals .dash-options-list-option-text {
-    margin: 0;
-    padding: 0;
-    line-height: 1.4;
 }

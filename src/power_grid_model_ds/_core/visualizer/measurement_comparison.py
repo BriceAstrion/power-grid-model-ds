@@ -210,156 +210,225 @@ class MeasurementComparison:
     sigma: NDArray[np.float64] | None
 
 
-def _get_source_power(
-    output_data: BatchDataset,
-    source_id: int,
-    attribute: str,
+_BRANCH_COMPONENT_TYPES = (
+    ComponentType.line,
+    ComponentType.asym_line,
+    ComponentType.link,
+    ComponentType.generic_branch,
+    ComponentType.transformer,
+)
+
+_FLOW_SENSOR_TERMINAL_COMPONENT_TYPES: dict[MeasuredTerminalType, tuple[ComponentType, ...]] = {
+    MeasuredTerminalType.branch_from: _BRANCH_COMPONENT_TYPES,
+    MeasuredTerminalType.branch_to: _BRANCH_COMPONENT_TYPES,
+    MeasuredTerminalType.branch3_1: (ComponentType.three_winding_transformer,),
+    MeasuredTerminalType.branch3_2: (ComponentType.three_winding_transformer,),
+    MeasuredTerminalType.branch3_3: (ComponentType.three_winding_transformer,),
+    MeasuredTerminalType.source: (ComponentType.source,),
+    MeasuredTerminalType.shunt: (ComponentType.shunt,),
+    MeasuredTerminalType.load: (ComponentType.sym_load, ComponentType.asym_load),
+    MeasuredTerminalType.generator: (ComponentType.sym_gen, ComponentType.asym_gen),
+}
+
+_FLOW_SENSOR_OUTPUT_ATTRIBUTES: dict[str, dict[MeasuredTerminalType, str]] = {
+    measured: {
+        MeasuredTerminalType.branch_from: f"{quantity}_from",
+        MeasuredTerminalType.branch_to: f"{quantity}_to",
+        MeasuredTerminalType.branch3_1: f"{quantity}_1",
+        MeasuredTerminalType.branch3_2: f"{quantity}_2",
+        MeasuredTerminalType.branch3_3: f"{quantity}_3",
+        MeasuredTerminalType.source: quantity,
+        MeasuredTerminalType.shunt: quantity,
+        MeasuredTerminalType.load: quantity,
+        MeasuredTerminalType.generator: quantity,
+    }
+    for measured, quantity in (
+        ("p_measured", "p"),
+        ("q_measured", "q"),
+        ("i_measured", "i"),
+    )
+}
+
+
+def flow_sensor_target(terminal: MeasuredTerminalType, measured_attr: str) -> tuple[tuple[ComponentType, ...], str]:
+    """Share the terminal mapping between individual graphs and batch agreement."""
+    candidates = _FLOW_SENSOR_TERMINAL_COMPONENT_TYPES.get(terminal)
+    attributes = _FLOW_SENSOR_OUTPUT_ATTRIBUTES.get(measured_attr)
+    if candidates is None or attributes is None or terminal not in attributes:
+        raise ValueError(f"Unsupported terminal/attribute combination: {terminal}, {measured_attr}")
+    return candidates, attributes[terminal]
+
+
+def _apply_flow_updates(  # noqa: PLR0913  # pylint: disable=too-many-arguments
+    update_data: BatchDataset | None,
+    scenario_count: int,
+    sensor_id: int,
+    measured: NDArray[np.float64],
+    sigma: NDArray[np.float64],
+    *,
+    component: ComponentType,
+    measurement_attribute: str,
+    sigma_attribute: str,
+) -> None:
+    """Apply explicitly specified sensor updates at their scenario positions."""
+    if update_data is None or component not in update_data:
+        return
+
+    sensor_updates = _require_dense_ids(update_data, component)
+    if sensor_updates.shape[0] != scenario_count:
+        raise ValueError("Sensor updates must match the output scenario count")
+
+    field_names = sensor_updates.dtype.names
+    if field_names is None:
+        raise ValueError("Sensor updates require structured component data")
+
+    for attribute, target in ((measurement_attribute, measured), (sigma_attribute, sigma)):
+        if attribute not in field_names:
+            continue
+        scenario_indices, values = get_attr_data_from_dataset(update_data, component, attribute, sensor_id)
+        if len(np.unique(scenario_indices)) != len(scenario_indices):
+            raise ValueError(f"Duplicate sensor ID {sensor_id} in updates")
+        specified = ~np.isnan(values)
+        target[scenario_indices[specified]] = values[specified]
+
+
+def _get_estimated_series(
+    output_data: BatchDataset, component: ComponentType, attribute: str, object_id: int
 ) -> NDArray[np.float64]:
-    """Return source power without shifting missing scenarios."""
-    if ComponentType.source not in output_data:
-        raise ValueError("Source output is required for power comparison")
+    """Extract an estimated scalar quantity, retaining missing scenarios as NaN."""
+    if component not in output_data:
+        raise ValueError(f"{component.value} output is required for comparison")
 
-    source_output = output_data[ComponentType.source]
+    data = _require_dense_ids(output_data, component)
+    field_names = data.dtype.names
+    fields = data.dtype.fields
+    if field_names is None or fields is None or attribute not in field_names:
+        raise ValueError(f"{component.value} output requires scalar '{attribute}'")
 
-    if not isinstance(source_output, np.ndarray) or source_output.ndim != DENSE_BATCH_NDIM:
-        raise ValueError("Expected dense batch source output")
+    field_dtype = next((dtype for name, dtype in fields.items() if name == attribute), None)
+    if field_dtype is None or field_dtype[0].subdtype is not None:
+        raise ValueError(f"{component.value} output requires scalar '{attribute}'")
 
-    names = source_output.dtype.names
-    if names is None or not {"id", attribute}.issubset(names):
-        raise ValueError(f"Source output requires 'id' and '{attribute}'")
+    indices, values = get_attr_data_from_dataset(output_data, component, attribute, object_id)
+    if len(np.unique(indices)) != len(indices):
+        raise ValueError(f"Duplicate {component.value} ID {object_id} in output")
 
-    field_dtype = source_output.dtype.fields[attribute][0]
-    if field_dtype.subdtype is not None:
-        raise ValueError(f"Source output '{attribute}' must be scalar")
-
-    estimated = np.full(source_output.shape[0], np.nan, dtype=np.float64)
-
-    for scenario_index, scenario in enumerate(source_output):
-        matches = scenario[scenario["id"] == source_id]
-
-        if len(matches) > 1:
-            raise ValueError(f"Duplicate source ID {source_id} in output")
-
-        if len(matches) == 1:
-            estimated[scenario_index] = matches[attribute][0]
+    estimated = np.full(data.shape[0], np.nan, dtype=np.float64)
+    estimated[indices] = values
 
     return estimated
 
 
-@dataclass
-class _PowerSensorValues:
-    measured: NDArray[np.float64]
-    sigma: NDArray[np.float64]
+def sensor_terminal(grid, sensors, index, field):
+    """Resolve the measured object before selecting a branch side or appliance."""
+    terminal = int(sensors.measured_terminal_type[index])
+    try:
+        candidates, attribute = flow_sensor_target(MeasuredTerminalType(terminal), field)
+    except ValueError as exc:
+        raise NotImplementedError(f"Unsupported terminal type {terminal}") from exc
+    if candidates == (ComponentType.source,):
+        return ComponentType.source, attribute
+    target = int(sensors.measured_object[index])
+    matches = [
+        kind for kind in candidates if np.count_nonzero(getattr(getattr(grid, kind.value, None), "id", None) == target)
+    ]
+    if len(matches) != 1:
+        raise NotImplementedError(f"Cannot resolve terminal type {terminal} for object {target}")
+    return matches[0], attribute
 
 
-def _apply_power_sensor_updates(
-    update_data: BatchDataset | None,
-    sensor_id: int,
-    values: _PowerSensorValues,
-    *,
-    measurement_attribute: str,
-    sigma_attribute: str,
-) -> None:
-    """Apply explicitly specified power sensor updates by scenario."""
-    if update_data is None or ComponentType.sym_power_sensor not in update_data:
+def _fill_shared_sigma(grid, updates, index, sigma, field):
+    """PGM splits apparent-power variance equally when neither component sigma is supplied."""
+    sensors = grid.sym_power_sensor
+    if not hasattr(sensors, "power_sigma"):
         return
+    other = "q_sigma" if field == "p_measured" else "p_sigma"
+    partner = np.full(len(sigma), float(getattr(sensors, other)[index]))
+    shared = np.full(len(sigma), float(sensors.power_sigma[index]))
+    _apply_flow_updates(
+        updates,
+        len(sigma),
+        int(sensors.id[index]),
+        partner,
+        shared,
+        component=ComponentType.sym_power_sensor,
+        measurement_attribute=other,
+        sigma_attribute="power_sigma",
+    )
+    fallback = np.isnan(sigma) & np.isnan(partner) & np.isfinite(shared) & (shared > 0)
+    sigma[fallback] = shared[fallback] / np.sqrt(2.0)
 
-    updates = update_data[ComponentType.sym_power_sensor]
 
-    if not isinstance(updates, np.ndarray) or updates.ndim != DENSE_BATCH_NDIM:
-        raise ValueError("Expected dense batch power sensor updates")
-
-    scenario_count = len(values.measured)
-
-    if updates.shape[0] != scenario_count:
-        raise ValueError("Power sensor updates must match the output scenario count")
-
-    names = updates.dtype.names
-    if names is None or "id" not in names:
-        raise ValueError("Power sensor updates must contain an 'id' field")
-
-    for scenario_index, scenario in enumerate(updates):
-        matches = scenario[scenario["id"] == sensor_id]
-
-        if len(matches) > 1:
-            raise ValueError(f"Duplicate power sensor ID {sensor_id} in updates")
-
-        if len(matches) == 0:
-            continue
-
-        update = matches[0]
-
-        for attribute, target in (
-            (measurement_attribute, values.measured),
-            (sigma_attribute, values.sigma),
-        ):
-            if attribute not in names:
-                continue
-
-            value = float(update[attribute])
-            if not np.isnan(value):
-                target[scenario_index] = value
+def get_symmetric_current_comparison(
+    grid: Grid, update_data: BatchDataset | None, output_data: BatchDataset, sensor_id: int, measurement_attribute: str
+) -> MeasurementComparison:
+    """Use PGM's signed sensor residual so current angles stay in the sensor's reference frame."""
+    component = ComponentType.sym_current_sensor
+    prefix = measurement_attribute.removesuffix("_measured")
+    if prefix not in ("i", "i_angle"):
+        raise ValueError("Unsupported current measurement")
+    sensors = grid.sym_current_sensor
+    (index,) = np.flatnonzero(sensors.id == sensor_id)
+    residual = _get_estimated_series(output_data, component, f"{prefix}_residual", sensor_id)
+    count = len(residual)
+    measured = np.full(count, float(getattr(sensors, measurement_attribute)[index]))
+    sigma = np.full(count, float(getattr(sensors, f"{prefix}_sigma")[index]))
+    _apply_flow_updates(
+        update_data,
+        count,
+        sensor_id,
+        measured,
+        sigma,
+        component=component,
+        measurement_attribute=measurement_attribute,
+        sigma_attribute=f"{prefix}_sigma",
+    )
+    indices, energized = get_attr_data_from_dataset(output_data, component, "energized", sensor_id)
+    residual[indices[energized != 1]] = np.nan
+    if np.any(sigma < 0):
+        raise ValueError("Sigma values must be non-negative")
+    return MeasurementComparison(
+        np.arange(count), measured, measured - residual, sigma if np.isfinite(sigma).any() else None
+    )
 
 
 def get_symmetric_power_comparison(
-    grid: Grid,
-    update_data: BatchDataset | None,
-    output_data: BatchDataset,
-    sensor_id: int,
-    measurement_attribute: str,
+    grid: Grid, update_data: BatchDataset | None, output_data: BatchDataset, sensor_id: int, measurement_attribute: str
 ) -> MeasurementComparison:
-    """Prepare source-terminal symmetric power measurements and results.
-
-    Only source-terminal sensors are supported. P and Q use their
-    respective measurement and sigma attributes.
-    """
+    """Compare a power measurement with its own terminal's scalar estimate."""
     if measurement_attribute not in ("p_measured", "q_measured"):
         raise ValueError(f"Unsupported power measurement: {measurement_attribute}")
 
     sensors = grid.sym_power_sensor
     matches = np.flatnonzero(sensors.id == sensor_id)
-
     if matches.size != 1:
         raise ValueError(f"Expected exactly one power sensor with ID {sensor_id}")
-
-    sensor_index = int(matches[0])
-    terminal = int(sensors.measured_terminal_type[sensor_index])
-
-    if terminal != MeasuredTerminalType.source.value:
-        raise NotImplementedError(f"Power comparison for terminal type {terminal} is not implemented")
-
-    quantity = measurement_attribute[0]
-    sigma_attribute = f"{quantity}_sigma"
-    source_id = int(sensors.measured_object[sensor_index])
-
-    estimated = _get_source_power(output_data, source_id, quantity)
-
-    measured = np.full(
-        len(estimated),
-        float(getattr(sensors, measurement_attribute)[sensor_index]),
-        dtype=np.float64,
-    )
-
-    sigma = np.full(
-        len(estimated),
-        float(getattr(sensors, sigma_attribute)[sensor_index]),
-        dtype=np.float64,
-    )
-
-    _apply_power_sensor_updates(
+    index = int(matches[0])
+    component, field = sensor_terminal(grid, sensors, index, measurement_attribute)
+    sigma_attribute = f"{measurement_attribute[0]}_sigma"
+    estimated = _get_estimated_series(output_data, component, field, int(sensors.measured_object[index]))
+    count = len(estimated)
+    measured = np.full(count, float(getattr(sensors, measurement_attribute)[index]), dtype=np.float64)
+    sigma = np.full(count, float(getattr(sensors, sigma_attribute)[index]), dtype=np.float64)
+    _apply_flow_updates(
         update_data,
+        count,
         sensor_id,
-        _PowerSensorValues(measured=measured, sigma=sigma),
+        measured,
+        sigma,
+        component=ComponentType.sym_power_sensor,
         measurement_attribute=measurement_attribute,
         sigma_attribute=sigma_attribute,
     )
-
     if np.any(np.isfinite(sigma) & (sigma < 0)):
         raise ValueError("Sigma values must be non-negative")
 
+    if np.isnan(sigma).any():
+        _fill_shared_sigma(grid, update_data, index, sigma, measurement_attribute)
+    # Missing sigma means no uncertainty bands, but comparison lines remain.
     return MeasurementComparison(
-        scenario_indices=np.arange(len(estimated), dtype=np.intp),
+        scenario_indices=np.arange(count, dtype=np.intp),
         measured=measured,
         estimated=estimated,
-        sigma=sigma if np.any(np.isfinite(sigma)) else None,
+        sigma=sigma if np.isfinite(sigma).any() else None,
     )
