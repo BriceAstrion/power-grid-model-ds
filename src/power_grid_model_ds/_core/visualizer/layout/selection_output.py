@@ -8,6 +8,7 @@ import dash_bootstrap_components as dbc
 from dash import Input, Output, callback, dcc, html
 
 from power_grid_model_ds._core.visualizer.graph_action_styles import GRAPH_ACTION_BUTTON_STYLE
+from power_grid_model_ds._core.visualizer.residual_groups import QUANTITIES, residual_picker, residual_toolbar
 
 SELECTION_OUTPUT_HEADER_STYLE = {"margin": "20px 0 10px 0"}
 
@@ -313,19 +314,8 @@ SELECTION_GRAPH_HTML = html.Div(
                     "They are not automatically recalculated when underlying data changes.",
                     style={"fontSize": "13px", "color": "#555"},
                 ),
-                dcc.Checklist(
-                    id="combine-residuals",
-                    options=[],
-                    value=[],
-                    labelStyle={
-                        "display": "flex",
-                        "alignItems": "center",
-                        "gap": "8px",
-                        "minHeight": "44px",
-                        "cursor": "pointer",
-                    },
-                    inputStyle={"width": "19px", "height": "19px"},
-                ),
+                residual_toolbar(),
+                *[residual_picker(q) for q in QUANTITIES],
                 html.Div(id="retained-uncertainty-list"),
             ],
             id="retained-uncertainty-section",
