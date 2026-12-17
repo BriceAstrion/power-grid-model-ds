@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from dash import dcc
+from power_grid_model import ComponentType as C, MeasuredTerminalType as Terminal, initialize_array
 
 from power_grid_model_ds._core.visualizer.callbacks import element_selection as es
 from power_grid_model_ds._core.visualizer.comparison_plot import (
@@ -16,6 +17,7 @@ from power_grid_model_ds._core.visualizer.comparison_plot import (
     create_measurement_comparison_figure,
 )
 from power_grid_model_ds._core.visualizer.measurement_comparison import MeasurementComparison
+from power_grid_model_ds._core.visualizer.residual_groups import QUANTITIES, toggle_quantity
 
 
 def sensor(number, column="u_measured"):
@@ -30,7 +32,9 @@ def sensor(number, column="u_measured"):
 def workspace(monkeypatch):
     grid = SimpleNamespace(
         sym_voltage_sensor=SimpleNamespace(id=np.array([101, 102, 103]), measured_object=[1, 2, 1]),
-        sym_power_sensor=SimpleNamespace(id=np.array([201, 202]), measured_object=[4, 7]),
+        sym_power_sensor=SimpleNamespace(
+            id=np.array([201, 202]), measured_object=[4, 7], measured_terminal_type=[2, 2]
+        ),
         source=SimpleNamespace(id=np.array([7, 4]), node=[2, 1]),
     )
     monkeypatch.setattr(es, "get_grid", lambda: grid)
@@ -121,3 +125,108 @@ def test_three_voltage_residuals():
     assert len(cards) == 4
     assert len({line["name"] for line in lines}) == 3
     assert len({line["line"]["dash"] for line in lines}) == 3
+
+
+@pytest.mark.usefixtures("workspace")
+def test_subset_keeps_other_residuals():
+    es.get_grid().sym_voltage_sensor.measured_object = [1, 2, 3]
+    selections = [sensor(sid) for sid in (101, 102, 103)]
+    picks = {q: [] for q in QUANTITIES}
+    picks["u_measured"] = ["sym_voltage_sensor|101|u_measured", "sym_voltage_sensor|103|u_measured"]
+
+    def render():
+        return es.update_residual_workspace(selections, [], ["u_measured"], *picks.values(), 3)[0]
+
+    cards = render()
+    lines = [t["name"] for t in cards[0].children[0].figure["data"] if t["showlegend"]]
+    assert lines == ["Node 1 · Sensor 101", "Node 3 · Sensor 103"]
+    assert isinstance(cards[2].children[3].children[-1], dcc.Graph)
+    picks["u_measured"].pop()
+    assert len(render()) == 3
+    picks["u_measured"].clear()
+    assert len(render()) == 4
+
+
+@pytest.mark.parametrize("quantity", ["p", "q"])
+def test_branch_and_load_residuals(monkeypatch, quantity):
+    sensors = SimpleNamespace(
+        id=np.array([21, 22, 23]),
+        measured_object=[10, 10, 11],
+        measured_terminal_type=[Terminal.branch_from, Terminal.branch_to, Terminal.load],
+        p_measured=[10.0, 10.0, 10.0],
+        q_measured=[10.0, 10.0, 10.0],
+        p_sigma=[np.nan] * 3,
+        q_sigma=[np.nan] * 3,
+        power_sigma=[np.sqrt(8)] * 3,
+    )
+    grid = SimpleNamespace(
+        sym_power_sensor=sensors,
+        line=SimpleNamespace(id=np.array([10]), from_node=[1], to_node=[2]),
+        sym_load=SimpleNamespace(id=np.array([11]), node=[3]),
+    )
+    line = initialize_array("sym_output", "line", (2, 1))
+    line["id"] = 10
+    line[quantity + "_from"] = 8
+    line[quantity + "_to"] = -6
+    load = initialize_array("sym_output", "sym_load", (2, 1))
+    load["id"] = 11
+    load[quantity] = 4
+    monkeypatch.setattr(es, "get_grid", lambda: grid)
+    monkeypatch.setattr(es, "get_output_data", lambda: {C.line: line, C.sym_load: load})
+    monkeypatch.setattr(es, "get_update_data", lambda: None)
+    field = quantity + "_measured"
+    cards, _, active = es.render_retained_workspace([sensor(i, field) for i in sensors.id.tolist()], [], [field], 3)
+    assert active == [field]
+    traces = cards[0].children[0].figure["data"]
+    assert [t["name"] for t in traces] == ["Node 1 · Sensor 21", "Node 2 · Sensor 22", "Node 3 · Sensor 23"]
+    np.testing.assert_allclose([float(t["customdata"][0][0]) for t in traces], [1, 8, 3])
+
+
+@pytest.mark.parametrize("quantity", ["i", "i_angle"])
+def test_current_residuals(monkeypatch, quantity):
+    sensors = SimpleNamespace(
+        id=np.array([21, 22]),
+        measured_object=[10, 10],
+        measured_terminal_type=[Terminal.branch_from, Terminal.branch_to],
+        i_measured=[10.0, 10.0],
+        i_angle_measured=[1.0, 1.0],
+        i_sigma=[0.1] * 2,
+        i_angle_sigma=[0.1] * 2,
+    )
+    grid = SimpleNamespace(
+        sym_current_sensor=sensors, line=SimpleNamespace(id=np.array([10]), from_node=[1], to_node=[2])
+    )
+    output = initialize_array("sym_output", "sym_current_sensor", (2, 2))
+    output["id"] = [21, 22]
+    output["energized"] = 1
+    output[quantity + "_residual"] = [0.2, -0.3]
+    monkeypatch.setattr(es, "get_grid", lambda: grid)
+    monkeypatch.setattr(es, "get_output_data", lambda: {C.sym_current_sensor: output})
+    monkeypatch.setattr(es, "get_update_data", lambda: None)
+    field = quantity + "_measured"
+    cards, _, active = es.render_retained_workspace(
+        [dict(sensor(i, field), group="sym_current_sensor") for i in [21, 22]], [], [field], 3
+    )
+    assert active == [field]
+    traces = cards[0].children[0].figure["data"]
+    np.testing.assert_allclose([float(t["customdata"][0][0]) for t in traces], [2, 3])
+
+
+def test_quantity_buttons_toggle_independently():
+    voltage = toggle_quantity([], "toggle-u_measured")
+    both = toggle_quantity(voltage, "toggle-p_measured")
+    assert both == ["u_measured", "p_measured"]
+    assert toggle_quantity(both, "toggle-u_measured") == ["p_measured"]
+    assert toggle_quantity(both, "pick-u_measured") == both
+
+
+@pytest.mark.usefixtures("workspace")
+def test_pair_combines_without_filter_after_third_sensor_removed():
+    field = "u_measured"
+    choices = {q: [] for q in QUANTITIES}
+    choices[field] = ["sym_voltage_sensor|101|u_measured", "sym_voltage_sensor|103|u_measured"]
+    cards, _, _, *controls = es.update_residual_workspace([sensor(101), sensor(102)], [], [field], *choices.values(), 3)
+    assert len(cards) == 3
+    offset = list(QUANTITIES).index(field) * 4
+    assert controls[offset + 1] == []
+    assert controls[offset + 2] is True

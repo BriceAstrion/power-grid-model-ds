@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-from typing import Any, LiteralString, cast
+from typing import Any, cast
 from urllib.parse import quote
 
 import numpy as np
@@ -12,6 +12,7 @@ from dash.exceptions import PreventUpdate
 from power_grid_model import ComponentType
 
 from power_grid_model_ds._core.model.grids.base import Grid
+from power_grid_model_ds._core.visualizer import residual_groups as residuals
 from power_grid_model_ds._core.visualizer.callbacks import (
     retained_uncertainty_integration,
     standalone_uncertainty_retention,
@@ -41,10 +42,10 @@ from power_grid_model_ds._core.visualizer.measurement_comparison import (
     MeasurementComparison,
     VoltageComparison,
     get_measurement_sigma_bounds,
+    get_symmetric_current_comparison,
     get_symmetric_power_comparison,
     get_symmetric_voltage_comparison,
 )
-from power_grid_model_ds._core.visualizer.residual_groups import combined_card, group_options, group_residuals
 from power_grid_model_ds._core.visualizer.scenario_selection import (
     get_component_state,
     get_effective_component_state,
@@ -564,40 +565,30 @@ def update_attribute_values(operators, values, filter_ids, records, output_ids):
     return [_attribute_value_cell(output_id, matching, include_id) for output_id in output_ids]
 
 
-def _power_comparison_graph(  # noqa: PLR0911  # pylint: disable=too-many-return-statements
+def _flow_reader(field):
+    return get_symmetric_current_comparison if field.startswith("i") else get_symmetric_power_comparison
+
+
+def _flow_comparison_graph(  # pylint: disable=too-many-return-statements
     sensor_id: int, measurement_attribute: str, sigma_multiplier: float | None
 ):
-    """Build a source-terminal power comparison when calculated output is available."""
+    """Build a comparison for the selected terminal."""
     output_data = get_output_data()
-    if output_data is None or ComponentType.source not in output_data:
+    if output_data is None:
         return None
-    source_output = output_data[ComponentType.source]
-    if not _is_dense_batch_array(source_output):
-        return None
-    field = measurement_attribute[0]
-    if source_output.dtype.fields is None or field not in source_output.dtype.fields:
-        return None
-    if source_output.dtype.fields[cast(LiteralString, field)][0].subdtype is not None:
-        return None
-    _require_explicit_ids(source_output)
-
     update_data = get_update_data()
-    if update_data is not None and ComponentType.sym_power_sensor in update_data:
-        updates = update_data[ComponentType.sym_power_sensor]
-        if not _is_dense_batch_array(updates):
-            return None
-        _require_explicit_ids(updates)
-
+    component = (
+        ComponentType.sym_current_sensor if measurement_attribute.startswith("i") else ComponentType.sym_power_sensor
+    )
     try:
-        comparison = get_symmetric_power_comparison(
+        comparison = _flow_reader(measurement_attribute)(
             grid=get_grid(),
             update_data=update_data,
             output_data=output_data,
             sensor_id=sensor_id,
             measurement_attribute=measurement_attribute,
         )
-    except NotImplementedError:
-        # An unsupported terminal must not be displayed as source power.
+    except (NotImplementedError, ValueError, AttributeError, KeyError):
         return None
 
     if comparison.sigma is not None and (
@@ -607,16 +598,16 @@ def _power_comparison_graph(  # noqa: PLR0911  # pylint: disable=too-many-return
         or sigma_multiplier < 0
     ):
         return go.Figure(), {"display": "none"}, {"display": "block"}
-    quantity = "active power" if measurement_attribute == "p_measured" else "reactive power"
-    unit = "W" if measurement_attribute == "p_measured" else "var"
+    quantity = residuals.QUANTITIES[measurement_attribute].lower()
+    unit = {"p_measured": "W", "q_measured": "var", "i_measured": "A", "i_angle_measured": "rad"}[measurement_attribute]
     figure = create_measurement_comparison_figure(
         comparison,
         ComparisonPlotOptions(
-            title=f"sym_power_sensor - {quantity} comparison - id={sensor_id}",
+            title=f"{component.value} - {quantity} comparison - id={sensor_id}",
             quantity=quantity,
             unit=unit,
             sensor_id=sensor_id,
-            comparison_type=ComponentType.sym_power_sensor.value,
+            comparison_type=component.value,
             measurement_attribute=measurement_attribute,
         ),
         sigma_multiplier=float(sigma_multiplier)
@@ -668,8 +659,10 @@ def cell_selection_graph(selected_cell, sigma_multiplier, node_data=None, edge_d
         result = _try_voltage_comparison(component_id, sigma_multiplier)
         if result is not None:
             return (*result[:2], retained_controls if retained_controls is not None else result[2])
-    if comp_type == ComponentType.sym_power_sensor and column in ("p_measured", "q_measured"):
-        result = _power_comparison_graph(component_id, column, sigma_multiplier)
+    if (comp_type == ComponentType.sym_power_sensor and column in ("p_measured", "q_measured")) or (
+        comp_type == ComponentType.sym_current_sensor and column in ("i_measured", "i_angle_measured")
+    ):
+        result = _flow_comparison_graph(component_id, column, sigma_multiplier)
         if result is not None:
             return (*result[:2], retained_controls if retained_controls is not None else result[2])
     result = _create_attribute_graph(comp_type, component_id, column)
@@ -697,12 +690,8 @@ def _has_retained_voltage_comparison(retained_selections) -> bool:
                 ):
                     continue
                 comparison = get_symmetric_voltage_comparison(get_grid(), update_data, output_data, sensor_id)
-            elif group == ComponentType.sym_power_sensor.value and column in ("p_measured", "q_measured"):
-                if ComponentType.source not in output_data or not _is_dense_batch_array(
-                    output_data[ComponentType.source]
-                ):
-                    continue
-                comparison = get_symmetric_power_comparison(get_grid(), update_data, output_data, sensor_id, column)
+            elif retained_uncertainty_integration.measurement_key(selection):
+                comparison = _flow_reader(column)(get_grid(), update_data, output_data, sensor_id, column)
             else:
                 continue
         except (ValueError, TypeError, KeyError, AttributeError, NotImplementedError):
@@ -823,21 +812,39 @@ def _create_attribute_graph(comp_type: ComponentType, component_id: int, column:
 
 @callback(
     Output("retained-graphs-container", "children"),
-    Output("combine-residuals", "options"),
-    Output("combine-residuals", "value"),
+    *residuals.toolbar_outputs(),
+    *residuals.picker_outputs(),
     Input("retained-graph-selections", "data"),
     Input("retained-uncertainty-hidden", "data"),
-    Input("combine-residuals", "value"),
+    *[Input(f"toggle-{q}", "n_clicks") for q in residuals.QUANTITIES],
+    *[Input(f"pick-{q}", "value") for q in residuals.QUANTITIES],
+    State("combined-quantities", "data"),
     State("valid-sigma-multiplier", "data"),
 )
-def render_retained_workspace(retained_selections, hidden_diagnostics, selected, sigma_multiplier):
+def update_residual_toolbar(retained, hidden, *args):
+    """Respond to a button press without losing other selected quantities."""
+    selected = residuals.toggle_quantity(args[-2], callback_context.triggered_id)
+    cards, options, active, *controls = update_residual_workspace(
+        retained, hidden, selected, *args[len(residuals.QUANTITIES) : -2], args[-1]
+    )
+    return cards, *residuals.toolbar_state(options, active), *controls
+
+
+def update_residual_workspace(retained, hidden, selected, *args):
+    """Synchronize each picker with the retained measurements."""
+    return render_retained_workspace(retained, hidden, selected, args[-1], args[:-1])
+
+
+def render_retained_workspace(retained_selections, hidden_diagnostics, selected, sigma_multiplier, choices=None):
     """Keep the combination choices in sync with the visible diagnostics."""
     prepared = _prepare_cards(retained_selections, sigma_multiplier, hidden_diagnostics)
-    groups = group_residuals(prepared, get_grid()) if len(prepared) > 1 else {}
-    options, active = group_options(groups, selected)
-    combined = {row.key for q in active for row in groups[q]}
-    overlays = [combined_card(q, groups[q]) for q in active]
-    return overlays + retained_uncertainty_integration.render_cards(prepared, combined), options, active
+    groups = residuals.group_residuals(prepared, get_grid()) if len(prepared) > 1 else {}
+    options, active = residuals.group_options(groups, selected)
+    overlays, combined, controls = residuals.select_residuals(
+        groups, active, choices or [None] * len(residuals.QUANTITIES)
+    )
+    cards = overlays + retained_uncertainty_integration.render_cards(prepared, combined)
+    return (cards, options, active, *controls) if choices is not None else (cards, options, active)
 
 
 def render_retained_graphs(retained_selections, sigma_multiplier, hidden_diagnostics=None):
@@ -983,9 +990,7 @@ def update_retained_sigma_bands(multiplier, graph_id):
         if group == ComponentType.sym_voltage_sensor.value:
             comparison = get_symmetric_voltage_comparison(get_grid(), get_update_data(), output_data, int(sensor_id))
         else:
-            comparison = get_symmetric_power_comparison(
-                get_grid(), get_update_data(), output_data, int(sensor_id), column
-            )
+            comparison = _flow_reader(column)(get_grid(), get_update_data(), output_data, int(sensor_id), column)
         if comparison.sigma is None or not np.any(np.isfinite(comparison.sigma)):
             raise PreventUpdate
         lower, upper = get_measurement_sigma_bounds(comparison, multiplier)

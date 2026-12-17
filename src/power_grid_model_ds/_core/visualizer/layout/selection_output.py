@@ -12,6 +12,7 @@ from dash import Input, Output, callback, dcc, html
 from power_grid_model_ds._core.visualizer.graph_action_styles import (
     GRAPH_ACTION_BUTTON_STYLE,
 )
+from power_grid_model_ds._core.visualizer.residual_groups import QUANTITIES, residual_picker, residual_toolbar
 
 _AriaHidden = TypedDict("_AriaHidden", {"aria-hidden": str})
 _ARIA_HIDDEN: _AriaHidden = {"aria-hidden": "true"}
@@ -250,19 +251,8 @@ SELECTION_GRAPH_HTML = html.Div(
                         "flexWrap": "wrap",
                     },
                 ),
-                dcc.Checklist(
-                    id="combine-residuals",
-                    options=[],
-                    value=[],
-                    labelStyle={
-                        "display": "flex",
-                        "alignItems": "center",
-                        "gap": "8px",
-                        "minHeight": "44px",
-                        "cursor": "pointer",
-                    },
-                    inputStyle={"width": "19px", "height": "19px"},
-                ),
+                residual_toolbar(),
+                *[residual_picker(q) for q in QUANTITIES],
                 html.Div(
                     id="retained-graphs-container",
                     children=[],
@@ -300,7 +290,8 @@ def _is_measurement_comparison_selection(selected_cell):
         return False
     group, column = selected_cell.get("group"), selected_cell.get("column")
     return (group == "sym_voltage_sensor" and column == "u_measured") or (
-        group == "sym_power_sensor" and column in ("p_measured", "q_measured")
+        (group == "sym_power_sensor" and column in ("p_measured", "q_measured"))
+        or (group == "sym_current_sensor" and column in ("i_measured", "i_angle_measured"))
     )
 
 
