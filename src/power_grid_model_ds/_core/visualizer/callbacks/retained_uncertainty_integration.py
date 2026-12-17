@@ -54,6 +54,8 @@ def measurement_key(selection):
         ("sym_voltage_sensor", "u_measured"),
         ("sym_power_sensor", "p_measured"),
         ("sym_power_sensor", "q_measured"),
+        ("sym_current_sensor", "i_measured"),
+        ("sym_current_sensor", "i_angle_measured"),
     }
     if (group, column) not in supported or isinstance(sensor_id, bool):
         return None
@@ -140,7 +142,10 @@ def render_retained_graph_card(index, selection, figure, graph_style, diagnostic
         and graph_style.get("display") == "block"
         and figure.layout.yaxis.title.text == "Voltage (V)"
     )
-    unit_label = "Unit: V" if voltage else "Unit: not specified"
+    unit = {"p_measured": "W", "q_measured": "var", "i_measured": "A", "i_angle_measured": "rad"}.get(
+        selection["column"], "not specified"
+    )
+    unit_label = "Unit: V" if voltage else f"Unit: {unit}"
     return html.Div(
         [
             html.Div(

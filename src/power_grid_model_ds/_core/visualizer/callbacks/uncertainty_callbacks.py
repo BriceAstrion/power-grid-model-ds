@@ -49,6 +49,7 @@ def _has_sigma_comparison_metadata(figure: dict) -> bool:
         in (
             ComponentType.sym_voltage_sensor.value,
             ComponentType.sym_power_sensor.value,
+            ComponentType.sym_current_sensor.value,
         )
         and isinstance(traces, list)
         and len(traces) == len(("lower", "upper", "measured", "calculated"))
@@ -63,12 +64,13 @@ def _matches_comparison_selection(meta: dict, selected_cell: dict) -> bool:
     if comparison_type not in (
         ComponentType.sym_voltage_sensor.value,
         ComponentType.sym_power_sensor.value,
+        ComponentType.sym_current_sensor.value,
     ):
         return False
     expected_column = (
         "u_measured" if comparison_type == ComponentType.sym_voltage_sensor.value else meta.get("measurement_attribute")
     )
-    if expected_column not in ("u_measured", "p_measured", "q_measured"):
+    if expected_column not in ("u_measured", "p_measured", "q_measured", "i_measured", "i_angle_measured"):
         return False
     try:
         return (

@@ -279,15 +279,83 @@ def _get_estimated_series(
     return estimated
 
 
+def sensor_terminal(grid, sensors, index, field):
+    """Resolve the measured object before selecting a branch side or appliance."""
+    terminal = int(sensors.measured_terminal_type[index])
+    try:
+        candidates, attribute = flow_sensor_target(MeasuredTerminalType(terminal), field)
+    except ValueError as exc:
+        raise NotImplementedError(f"Unsupported terminal type {terminal}") from exc
+    if candidates == (ComponentType.source,):
+        return ComponentType.source, attribute
+    target = int(sensors.measured_object[index])
+    matches = [
+        kind for kind in candidates if np.count_nonzero(getattr(getattr(grid, kind.value, None), "id", None) == target)
+    ]
+    if len(matches) != 1:
+        raise NotImplementedError(f"Cannot resolve terminal type {terminal} for object {target}")
+    return matches[0], attribute
+
+
+def _fill_shared_sigma(grid, updates, index, sigma, field):
+    """PGM splits apparent-power variance equally when neither component sigma is supplied."""
+    sensors = grid.sym_power_sensor
+    if not hasattr(sensors, "power_sigma"):
+        return
+    other = "q_sigma" if field == "p_measured" else "p_sigma"
+    partner = np.full(len(sigma), float(getattr(sensors, other)[index]))
+    shared = np.full(len(sigma), float(sensors.power_sigma[index]))
+    _apply_sensor_updates(
+        updates,
+        len(sigma),
+        int(sensors.id[index]),
+        partner,
+        shared,
+        component=ComponentType.sym_power_sensor,
+        measurement_attribute=other,
+        sigma_attribute="power_sigma",
+    )
+    fallback = np.isnan(sigma) & np.isnan(partner) & np.isfinite(shared) & (shared > 0)
+    sigma[fallback] = shared[fallback] / np.sqrt(2.0)
+
+
+def get_symmetric_current_comparison(
+    grid: Grid, update_data: BatchDataset | None, output_data: BatchDataset, sensor_id: int, measurement_attribute: str
+) -> MeasurementComparison:
+    """Use PGM's signed sensor residual so current angles stay in the sensor's reference frame."""
+    component = ComponentType.sym_current_sensor
+    prefix = measurement_attribute.removesuffix("_measured")
+    if prefix not in ("i", "i_angle"):
+        raise ValueError("Unsupported current measurement")
+    sensors = grid.sym_current_sensor
+    (index,) = np.flatnonzero(sensors.id == sensor_id)
+    residual = _get_estimated_series(output_data, component, f"{prefix}_residual", sensor_id)
+    count = len(residual)
+    measured = np.full(count, float(getattr(sensors, measurement_attribute)[index]))
+    sigma = np.full(count, float(getattr(sensors, f"{prefix}_sigma")[index]))
+    _apply_sensor_updates(
+        update_data,
+        count,
+        sensor_id,
+        measured,
+        sigma,
+        component=component,
+        measurement_attribute=measurement_attribute,
+        sigma_attribute=f"{prefix}_sigma",
+    )
+    indices, energized = get_attr_data_from_dataset(output_data, component, "energized", sensor_id)
+    residual[indices[energized != 1]] = np.nan
+    if np.any(sigma < 0):
+        raise ValueError("Sigma values must be non-negative")
+    return MeasurementComparison(
+        np.arange(count), measured, measured - residual, sigma if np.isfinite(sigma).any() else None
+    )
+
+
 def get_symmetric_power_comparison(
     grid: Grid, update_data: BatchDataset | None, output_data: BatchDataset, sensor_id: int, measurement_attribute: str
 ) -> MeasurementComparison:
-    """Compare a source-terminal power measurement with its calculated output.
-
-    Only the verified source-terminal mapping is supported here. Other terminal
-    types must be resolved against their actual component and output schema.
-    `power_sigma` is deliberately ignored: bands use p_sigma or q_sigma only.
-    """
+    """Compare a power measurement with its own terminal's scalar estimate."""
     if measurement_attribute not in ("p_measured", "q_measured"):
         raise ValueError(f"Unsupported power measurement: {measurement_attribute}")
 
@@ -296,15 +364,9 @@ def get_symmetric_power_comparison(
     if matches.size != 1:
         raise ValueError(f"Expected exactly one power sensor with ID {sensor_id}")
     index = int(matches[0])
-    terminal = int(sensors.measured_terminal_type[index])
-    if terminal != MeasuredTerminalType.source.value:
-        raise NotImplementedError(f"Power comparison for terminal type {terminal} is not implemented")
-
-    estimated_attribute = measurement_attribute[0]  # 'p' or 'q'
-    sigma_attribute = f"{estimated_attribute}_sigma"
-    estimated = _get_estimated_series(
-        output_data, ComponentType.source, estimated_attribute, int(sensors.measured_object[index])
-    )
+    component, field = sensor_terminal(grid, sensors, index, measurement_attribute)
+    sigma_attribute = f"{measurement_attribute[0]}_sigma"
+    estimated = _get_estimated_series(output_data, component, field, int(sensors.measured_object[index]))
     count = len(estimated)
     measured = np.full(count, float(getattr(sensors, measurement_attribute)[index]), dtype=np.float64)
     sigma = np.full(count, float(getattr(sensors, sigma_attribute)[index]), dtype=np.float64)
@@ -321,6 +383,8 @@ def get_symmetric_power_comparison(
     if np.any(np.isfinite(sigma) & (sigma < 0)):
         raise ValueError("Sigma values must be non-negative")
 
+    if np.isnan(sigma).any():
+        _fill_shared_sigma(grid, update_data, index, sigma, measurement_attribute)
     # Missing sigma means no uncertainty bands, but comparison lines remain.
     return MeasurementComparison(
         scenario_indices=np.arange(count, dtype=np.intp),

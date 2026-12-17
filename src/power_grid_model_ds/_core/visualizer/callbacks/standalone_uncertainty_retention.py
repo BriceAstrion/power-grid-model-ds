@@ -24,6 +24,8 @@ def _measurement_identity(selected_cell):
         (ComponentType.sym_voltage_sensor.value, "u_measured"),
         (ComponentType.sym_power_sensor.value, "p_measured"),
         (ComponentType.sym_power_sensor.value, "q_measured"),
+        ("sym_current_sensor", "i_measured"),
+        ("sym_current_sensor", "i_angle_measured"),
     }
     if (group, attribute) not in allowed:
         return None
