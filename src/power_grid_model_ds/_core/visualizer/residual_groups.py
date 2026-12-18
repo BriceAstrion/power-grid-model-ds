@@ -8,7 +8,8 @@ from collections import defaultdict
 from typing import Any, NamedTuple
 
 import numpy as np
-from dash import Input, Output, clientside_callback, dcc, html
+from dash import Input, Output, clientside_callback, dcc, html, no_update
+from dash.exceptions import PreventUpdate
 
 from power_grid_model_ds._core.visualizer.measurement_comparison import sensor_terminal
 
@@ -90,6 +91,7 @@ def residual_toolbar():
     return html.Div(
         [
             dcc.Store(id="combined-quantities", data=[]),
+            dcc.Store(id="rendered-residual-picks"),
             html.Strong("Combine residuals"),
             *[
                 html.Button(id=f"toggle-{q}", type="button", hidden=True, **{"aria-pressed": "false"})
@@ -168,6 +170,43 @@ def residual_picker(quantity):
     )
 
 
+def update_comparison(render, context, retained, hidden, args):
+    """Skip equivalent filters and avoid writing browser choices back during selection."""
+    choices = args[len(QUANTITIES) : -3]
+    picker_only = bool(context.triggered_prop_ids) and all(
+        prop.startswith("pick-") for prop in context.triggered_prop_ids
+    )
+    if picker_only and same_comparison(choices, args[-2]):
+        raise PreventUpdate
+    selected = toggle_quantity(args[-3], context.triggered_id)
+    cards, options, active, *controls = render(retained, hidden, selected, *choices, args[-1])
+    rendered = rendered_picks(controls)
+    toolbar = toolbar_state(options, active)
+    if picker_only:
+        # Keep the open menu and its latest checkboxes under browser control.
+        toolbar = [no_update] * len(toolbar)
+        hints = controls[3::4]
+        controls = [no_update] * len(controls)
+        controls[3::4] = hints
+    return cards, *toolbar, *controls, rendered
+
+
+def rendered_picks(controls):
+    """Record the eligible and plotted keys per picker in this browser session."""
+    result = []
+    for options, values in zip(controls[::4], controls[1::4], strict=True):
+        keys = [option["value"] for option in options]
+        result.append([keys, values or keys])
+    return result
+
+
+def same_comparison(choices, rendered):
+    """An empty filter and an explicit full selection plot identical series."""
+    return bool(rendered) and all(
+        set(choice or keys) == set(plotted) for choice, (keys, plotted) in zip(choices, rendered, strict=True)
+    )
+
+
 def select_residuals(groups, active, choices):
     """Keep unselected diagnostic plots separate, including incomplete selections."""
     controls = []
@@ -218,9 +257,17 @@ def combined_card(quantity, rows):
         title={"text": f"{QUANTITIES[quantity]} · Normalized residuals", "font": {"size": 16}},
         showlegend=True,
         font={"size": 14},
-        legend={"orientation": "h", "y": -0.22},
+        legend={
+            "orientation": "v",
+            "x": 1.01,
+            "xanchor": "left",
+            "y": 1,
+            "yanchor": "top",
+            "font": {"size": 12},
+            "tracegroupgap": 0,
+        },
         hovermode="x unified",
-        margin={"t": 65, "l": 65, "r": 25, "b": 95},
+        margin={"t": 65, "l": 65, "r": 25, "b": 60},
         height=460,
     )
     return html.Div(

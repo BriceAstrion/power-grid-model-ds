@@ -814,20 +814,18 @@ def _create_attribute_graph(comp_type: ComponentType, component_id: int, column:
     Output("retained-graphs-container", "children"),
     *residuals.toolbar_outputs(),
     *residuals.picker_outputs(),
+    Output("rendered-residual-picks", "data"),
     Input("retained-graph-selections", "data"),
     Input("retained-uncertainty-hidden", "data"),
     *[Input(f"toggle-{q}", "n_clicks") for q in residuals.QUANTITIES],
     *[Input(f"pick-{q}", "value") for q in residuals.QUANTITIES],
     State("combined-quantities", "data"),
+    State("rendered-residual-picks", "data"),
     State("valid-sigma-multiplier", "data"),
 )
 def update_residual_toolbar(retained, hidden, *args):
     """Respond to a button press without losing other selected quantities."""
-    selected = residuals.toggle_quantity(args[-2], callback_context.triggered_id)
-    cards, options, active, *controls = update_residual_workspace(
-        retained, hidden, selected, *args[len(residuals.QUANTITIES) : -2], args[-1]
-    )
-    return cards, *residuals.toolbar_state(options, active), *controls
+    return residuals.update_comparison(update_residual_workspace, callback_context, retained, hidden, args)
 
 
 def update_residual_workspace(retained, hidden, selected, *args):

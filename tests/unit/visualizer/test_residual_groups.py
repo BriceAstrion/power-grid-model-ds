@@ -67,6 +67,15 @@ def test_combine_and_restore(quantity, start):
     assert active == [quantity]
     assert len(cards) == 3
     plot = cards[0].children[0].figure
+    assert plot["layout"]["legend"] == {
+        "orientation": "v",
+        "x": 1.01,
+        "xanchor": "left",
+        "y": 1,
+        "yanchor": "top",
+        "font": {"size": 12},
+        "tracegroupgap": 0,
+    }
     lines = [line for line in plot["data"] if line["showlegend"]]
     assert [line["name"] for line in lines] == [f"Node 1 · Sensor {start}", f"Node 2 · Sensor {start + 1}"]
     assert lines[0]["line"]["dash"] != lines[1]["line"]["dash"]
@@ -230,3 +239,13 @@ def test_pair_combines_without_filter_after_third_sensor_removed():
     offset = list(QUANTITIES).index(field) * 4
     assert controls[offset + 1] == []
     assert controls[offset + 2] is True
+
+
+@pytest.mark.parametrize("choice", [[], ["a", "b", "c"], ["c", "a", "b"]])
+def test_full_selection_skips_replot(choice):
+    options = [{"value": key} for key in "abc"]
+    rendered = es.residuals.rendered_picks([options, [], False, ""])
+    assert es.residuals.same_comparison([choice], rendered)
+    assert not es.residuals.same_comparison([["b", "c"]], rendered)
+    partial = es.residuals.rendered_picks([options, ["a", "b"], False, ""])
+    assert not es.residuals.same_comparison([choice], partial)
