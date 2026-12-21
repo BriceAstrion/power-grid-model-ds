@@ -17,6 +17,7 @@ try:
     from power_grid_model_ds._core.visualizer.layout.cytoscape_styling import DEFAULT_STYLESHEET
     from power_grid_model_ds._core.visualizer.layout.header_config import LayoutOptions
     from power_grid_model_ds._core.visualizer.layout.layout_config import get_default_graph_layout, layout_with_config
+    from power_grid_model_ds._core.visualizer.node_coordinates import NodeCoordinates, positioned_grid
     from power_grid_model_ds._core.visualizer.parsers import parse_element_data
     from power_grid_model_ds._core.visualizer.parsing_utils import filter_out_appliances
     from power_grid_model_ds._core.visualizer.scenario_selection import validate_timestamps
@@ -70,6 +71,7 @@ def visualize(  # noqa: PLR0913 - preserve existing API with optional timestamps
     port: int = 8050,
     *,
     timestamps: tuple[str, ...] | list[str] | None = None,
+    node_coordinates: NodeCoordinates | None = None,
 ) -> None:
     """Visualize the Grid.
 
@@ -79,21 +81,17 @@ def visualize(  # noqa: PLR0913 - preserve existing API with optional timestamps
     timestamps: tuple[str, ...] | list[str] | None
         Optional observation timestamps for F05 date-and-time selection.
 
-    layout: str
-        The layout to use.
-
-        If 'layout' is not provided (""):
-            And grid.node contains "x" and "y" columns:
-                The layout will be set to "preset" which uses the x and y coordinates to place the nodes.
-            Otherwise:
-                The layout will be set to "breadthfirst", which is a hierarchical breadth-first-search (BFS) layout.
-        Other options:
-            - "random": A layout that places the nodes randomly.
-            - "circle": A layout that places the nodes in a circle.
-            - "concentric": A layout that places the nodes in concentric circles.
-            - "grid": A layout that places the nodes in a grid matrix.
-            - "cose": A layout that uses the Compound Spring Embedder algorithm (force-directed layout)
+    node_coordinates: optional mapping or CSV path
+        Map integer node IDs to (x, y) pairs or supply a UTF-8 CSV with header node_id,x,y.
+        Supply a distinct finite position for every node in one planar coordinate system
+        with equal axis units and north-positive Y. Positions are translated and scaled
+        uniformly for display. No projection or electrical data changes are applied.
+        Explicit coordinates override stored positions for this view. When omitted,
+        stored x/y positions are used if present, otherwise the layout is breadth-first.
     """
+    if node_coordinates is not None:
+        grid = positioned_grid(grid, node_coordinates)
+
     if update_data is not None and output_data is not None:
         dynamic_class_update = extend_grid_dynamically(type(grid), extra_dataset=update_data)
         dynamic_class_update_output = extend_grid_dynamically(dynamic_class_update, extra_dataset=output_data)
