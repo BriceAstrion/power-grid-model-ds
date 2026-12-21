@@ -38,10 +38,10 @@ def get_cytoscape_html(layout: LayoutOptions, elements: list[dict[str, Any]], so
             elements=rendered_elements,
             stylesheet=DEFAULT_STYLESHEET,
             zoom=1.0,  # Default zoom level
-            minZoom=0.05,
+            minZoom=0.001,
             maxZoom=3.0,
             boxSelectionEnabled=True,
-            responsive=True,
+            responsive=False,  # The viewport observer handles resizing and fitting together.
             autoRefreshLayout=True,
             wheelSensitivity=0.2,  # Smooth zooming
         ),

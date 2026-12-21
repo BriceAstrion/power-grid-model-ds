@@ -61,13 +61,33 @@ def feeder_legend(elements):
     }
     if not entries:
         return ""
+
+    def arrow(direction, label):
+        return html.Button(
+            html.I(className=f"fas fa-chevron-{direction}", **{"aria-hidden": "true"}),
+            type="button",
+            className=f"feeder-nav feeder-{direction}",
+            title=label,
+            **{"aria-label": label},
+        )
+
     return html.Div(
         [
-            html.Strong("Feeders"),
-            *[
-                html.Span([html.Span(style={"backgroundColor": color}), f"Feeder {key}"])
-                for key, color in sorted(entries.items())
-            ],
+            html.Strong(f"Feeders ({len(entries)})"),
+            arrow("left", "Previous feeders"),
+            html.Div(
+                [
+                    html.Button(
+                        [html.Span(style={"backgroundColor": color}), str(key)],
+                        type="button",
+                        title=f"Zoom to feeder {key}",
+                        **{"data-feeder": str(key), "aria-label": f"Zoom to feeder {key}"},
+                    )
+                    for key, color in sorted(entries.items())
+                ],
+                className="feeder-strip",
+            ),
+            arrow("right", "Next feeders"),
         ],
         className="feeder-key",
     )

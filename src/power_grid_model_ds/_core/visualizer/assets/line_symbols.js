@@ -75,7 +75,7 @@
 
         const zoom = cy.zoom();
         const offset = OFFSET * zoom;
-        const highlighted = edge.hasClass("feeder-coloured") && edge.selected();
+        const highlighted = edge.hasClass("feeder-coloured") && (edge.selected() || edge.hasClass("feeder-preview"));
         const width = STROKE_WIDTH * zoom * (highlighted ? 1.8 : 1);
 
         const sourceRadius = Math.min(

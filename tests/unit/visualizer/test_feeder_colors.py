@@ -25,7 +25,11 @@ def test_feeder_display():
     assert elements["5"]["data"]["feeder_color"] == elements["7"]["data"]["feeder_color"] == "#AA2233"
     assert elements["6"]["data"]["feeder_color"] != "#AA2233"
     assert "feeder_color" not in elements["1"]["data"]
-    assert len(feeder_legend(elements.values()).children) == 3
+    heading, left, strip, right = feeder_legend(elements.values()).children
+    assert heading.children == "Feeders (2)"
+    assert [item.children[1] for item in strip.children] == ["5", "6"]
+    assert left.children.className == "fas fa-chevron-left"
+    assert right.children.className == "fas fa-chevron-right"
     for component in ("node", "line"):
         hot, _ = apply_electrical_colors(list(elements.values()), component, {1: 1.0, 2: 0.99, 5: 4.0, 6: 2.0})
         assert all(FEEDER_CLASS not in item["classes"] for item in hot)

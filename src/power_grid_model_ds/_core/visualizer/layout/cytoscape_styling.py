@@ -51,6 +51,7 @@ _NODE_STYLE = {
         "border-width": 5,
         "border-color": "black",
         "font-size": 25,
+        "min-zoomed-font-size": 9,
         "text-halign": "center",
         "text-valign": "center",
         "background-color": CYTO_COLORS[StyleClass.NODE],
@@ -77,6 +78,7 @@ _APPLIANCE_GHOST_NODE_STYLE = {
         "border-width": 5,
         "border-color": "black",
         "font-size": 25,
+        "min-zoomed-font-size": 9,
         "text-halign": "center",
         "text-valign": "center",
         "background-color": CYTO_COLORS["node"],
@@ -460,6 +462,10 @@ DEFAULT_STYLESHEET = [
     _SELECTED_LINK_STYLE,
     _SELECTED_GENERIC_BRANCH_STYLE,
     _SELECTED_ASYM_LINE_STYLE,
+    {
+        "selector": "edge.feeder-coloured.feeder-preview",
+        "style": {"underlay-color": "#ffffff", "underlay-opacity": 0.25, "underlay-padding": 8},
+    },
     {
         "selector": "edge.feeder-coloured[feeder_color]",
         "style": {
