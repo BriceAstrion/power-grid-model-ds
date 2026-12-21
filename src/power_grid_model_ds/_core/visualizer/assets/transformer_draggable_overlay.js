@@ -279,6 +279,46 @@
       ctx.translate(pan.x, pan.y);
       ctx.scale(zoom, zoom);
 
+      // Use the same border-anchored marker on standard edges and custom windings.
+      const background = getComputedStyle(container).backgroundColor;
+      function markerLength(node, available) {
+        // Scale with the endpoint, including when zoomed out.
+        return Math.min(0.44 * Math.min(node.outerWidth(), node.outerHeight()), available);
+      }
+
+      function diamond(point, toward, length) {
+        const axis = unit(point, toward);
+        if (!axis || length <= 0) return;
+        ctx.save();
+        ctx.translate(point.x, point.y);
+        ctx.rotate(Math.atan2(axis.y, axis.x));
+        ctx.scale(length / 42, length / 42);
+        ctx.beginPath();
+        ctx.moveTo(1.2, 0);
+        ctx.lineTo(21, -19.8);
+        ctx.lineTo(40.8, 0);
+        ctx.lineTo(21, 19.8);
+        ctx.closePath();
+        ctx.setLineDash([]);
+        ctx.lineJoin = "round";
+        ctx.lineWidth = 2.0;
+        ctx.fillStyle = background === "rgba(0, 0, 0, 0)" ? "#555" : background;
+        ctx.fill();
+        ctx.strokeStyle = "#ababab";
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      cy.edges(".open_branch").forEach(function (edge) {
+        if (!edge.visible() || edge.hasClass("transformer-original-hidden")) return;
+        const start = edge.sourceEndpoint();
+        const end = edge.targetEndpoint();
+        const available = 0.42 * Math.hypot(end.x - start.x, end.y - start.y);
+        const controls = edge.controlPoints() || [];
+        if (edge.hasClass("open_branch_from")) diamond(start, controls[0] || end, markerLength(edge.source(), available));
+        if (edge.hasClass("open_branch_to")) diamond(end, controls[controls.length - 1] || start, markerLength(edge.target(), available));
+      });
+
       cy.nodes('node[group = "transformer_symbol"]').forEach(function (symbol) {
         const transformerId = String(symbol.data("component_id"));
         const fromEdge = cy.getElementById(PREFIX + transformerId + "__from");
@@ -335,19 +375,15 @@
         const circles = [leftCenter, rightCenter];
         const leftBoundary = outerBoundary(leftStart, leftCenter, circles);
         const rightBoundary = outerBoundary(rightEnd, rightCenter, circles);
-        // Open-terminal markers cover the node-side end of the connection.
-        // Start the stroke beyond the marker's far tip so no blue/yellow
-        // segment protrudes through the hollow diamond.
-        const markerLength = 2 * 15 + 2 / 2;
-        function connectionStart(point, boundary, isOpen) {
-          if (!isOpen) return point;
+        function connectionStart(node, point, boundary, isOpen) {
           const direction = unit(point, boundary);
-          if (!direction) return point;
-          const length = Math.hypot(boundary.x - point.x, boundary.y - point.y);
-          return add(point, direction, Math.min(markerLength, length));
+          if (!isOpen || !direction) return point;
+          const length = markerLength(node, Math.hypot(boundary.x - point.x, boundary.y - point.y));
+          diamond(point, boundary, length);
+          return add(point, direction, length);
         }
-        const fromStart = connectionStart(leftStart, leftBoundary, classes.includes("open_branch_from"));
-        const toStart = connectionStart(rightEnd, rightBoundary, classes.includes("open_branch_to"));
+        const fromStart = connectionStart(source, leftStart, leftBoundary, classes.includes("open_branch_from"));
+        const toStart = connectionStart(target, rightEnd, rightBoundary, classes.includes("open_branch_to"));
         ctx.beginPath();
         ctx.moveTo(fromStart.x, fromStart.y);
         ctx.lineTo(leftBoundary.x, leftBoundary.y);
@@ -356,30 +392,6 @@
         ctx.stroke();
         ctx.setLineDash([]);
 
-        function diamond(point) {
-          const toward = unit(point, midpoint) || { x: 1, y: 0 };
-          const side = { x: -toward.y, y: toward.x };
-          const r = 15;
-          // Use a thin grey outline for the terminal marker, independent of
-          // the much thicker transformer connection stroke.
-          ctx.save();
-          ctx.strokeStyle = "#b7b7b7";
-          ctx.lineWidth = 2;
-          // Place the near tip at the node border, accounting for its outline.
-          const center = add(point, toward, r + ctx.lineWidth / 2);
-          ctx.beginPath();
-          ctx.moveTo(center.x - toward.x * r, center.y - toward.y * r);
-          ctx.lineTo(center.x + side.x * r * 0.85, center.y + side.y * r * 0.85);
-          ctx.lineTo(center.x + toward.x * r, center.y + toward.y * r);
-          ctx.lineTo(center.x - side.x * r * 0.85, center.y - side.y * r * 0.85);
-          ctx.closePath();
-          ctx.fillStyle = getComputedStyle(container).backgroundColor || "#555";
-          ctx.fill();
-          ctx.stroke();
-          ctx.restore();
-        }
-        if (classes.includes("open_branch_from")) diamond(leftStart);
-        if (classes.includes("open_branch_to")) diamond(rightEnd);
         // Separate paths: a second arc in the same path implicitly connects
         // the two arc starting points with a straight line.
         ctx.beginPath();

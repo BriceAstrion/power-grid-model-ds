@@ -12,7 +12,7 @@ from power_grid_model_ds._core.visualizer.generator_constants import (
     GENERATOR_SYMBOL_CLASS,
     GENERATOR_SYMBOL_SIZE,
 )
-from power_grid_model_ds._core.visualizer.layout.colors import CYTO_COLORS
+from power_grid_model_ds._core.visualizer.layout.colors import CYTO_COLORS, OPEN_SWITCH_COLOR
 from power_grid_model_ds._core.visualizer.load_constants import (
     LOAD_CONNECTION_CLASS,
     LOAD_ORIGINAL_HIDDEN_CLASS,
@@ -258,6 +258,9 @@ _OPEN_BRANCH_STYLE = {
     "selector": f".{StyleClass.OPEN_BRANCH.value}",
     "style": {
         "line-style": "dashed",
+        "line-dash-pattern": [14, 9],
+        "target-arrow-shape": "none",
+        "source-arrow-shape": "none",
         "target-arrow-color": CYTO_COLORS[StyleClass.OPEN_BRANCH],
         "source-arrow-color": CYTO_COLORS[StyleClass.OPEN_BRANCH],
     },
@@ -267,6 +270,8 @@ _OPEN_FROM_SIDE_BRANCH_STYLE = {
     "style": {
         "source-arrow-shape": "diamond",
         "source-arrow-fill": "hollow",
+        "arrow-scale": 0.8,
+        "source-arrow-color": OPEN_SWITCH_COLOR,
     },
 }
 _OPEN_TO_SIDE_BRANCH_STYLE = {
@@ -274,6 +279,8 @@ _OPEN_TO_SIDE_BRANCH_STYLE = {
     "style": {
         "target-arrow-shape": "diamond",
         "target-arrow-fill": "hollow",
+        "arrow-scale": 0.8,
+        "target-arrow-color": OPEN_SWITCH_COLOR,
     },
 }
 
@@ -340,7 +347,8 @@ _TRANSFORMER_VISUAL_OPEN_FROM_STYLE = {
         "line-style": "dashed",
         "source-arrow-shape": "diamond",
         "source-arrow-fill": "hollow",
-        "source-arrow-color": _TRANSFORMER_COLOR,
+        "arrow-scale": 0.8,
+        "source-arrow-color": OPEN_SWITCH_COLOR,
     },
 }
 _TRANSFORMER_VISUAL_OPEN_TO_STYLE = {
@@ -349,7 +357,8 @@ _TRANSFORMER_VISUAL_OPEN_TO_STYLE = {
         "line-style": "dashed",
         "target-arrow-shape": "diamond",
         "target-arrow-fill": "hollow",
-        "target-arrow-color": _TRANSFORMER_COLOR,
+        "arrow-scale": 0.8,
+        "target-arrow-color": OPEN_SWITCH_COLOR,
     },
 }
 

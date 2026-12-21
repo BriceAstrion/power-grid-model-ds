@@ -7,7 +7,7 @@ from urllib.parse import quote
 import dash_bootstrap_components as dbc
 from dash import html
 
-from power_grid_model_ds._core.visualizer.layout.colors import CYTO_COLORS
+from power_grid_model_ds._core.visualizer.layout.colors import CYTO_COLORS, OPEN_SWITCH_COLOR
 from power_grid_model_ds._core.visualizer.styling_classification import StyleClass
 from power_grid_model_ds._core.visualizer.transformer_constants import (
     TRANSFORMER_CIRCLE_OFFSET,
@@ -51,7 +51,6 @@ _GENERIC_BRANCH_ICON_STYLE = {
     "color": CYTO_COLORS[StyleClass.GENERIC_BRANCH],
 }
 _ASYM_LINE_ICON_STYLE = {"font-size": _FONT_SIZE, "margin": _MARGIN, "color": CYTO_COLORS[StyleClass.ASYM_LINE]}
-_OPEN_BRANCH_ICON_STYLE = {"font-size": _FONT_SIZE, "margin": _MARGIN, "color": CYTO_COLORS[StyleClass.OPEN_BRANCH]}
 
 
 def _electrical_symbol(element_id: str, color: str, paths: str, stroke_width: int = 5) -> html.Img:
@@ -84,6 +83,15 @@ LEGENDA_ELEMENTS = [
     dbc.Tooltip("Generic Branch", target="generic-branch-icon", placement="bottom"),
     html.I(className=_BOOTSTRAP_ARROW_ICON_CLASS, id="asym-line-icon", style=_ASYM_LINE_ICON_STYLE),
     dbc.Tooltip("Asymmetrical Line", target="asym-line-icon", placement="bottom"),
-    html.I(className="fas fa-ellipsis", id="open-branch-icon", style=_OPEN_BRANCH_ICON_STYLE),
-    dbc.Tooltip("Open Branch", target="open-branch-icon", placement="bottom"),
+    _electrical_symbol(
+        "open-branch-icon",
+        OPEN_SWITCH_COLOR,
+        '<path d="M4 16 L18 3 L32 16 L18 29 Z M32 16 H48 M56 16 H72 M80 16 H96"/>',
+        4,
+    ),
+    dbc.Tooltip(
+        "Open switch at the diamond end. Select the branch to see the node.",
+        target="open-branch-icon",
+        placement="bottom",
+    ),
 ]

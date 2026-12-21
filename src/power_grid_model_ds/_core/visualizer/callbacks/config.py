@@ -442,6 +442,22 @@ def selected_terminal_readings(selected, elements):
             for side, node in (("from", "source"), ("to", "target"))
             if data.get(f"{side}_reading")
         ]
+        classes = element.get("classes", "").split()
+        open_ends = [
+            f"{side} node {data[node]}"
+            for side, node, marker in (
+                ("From", "source", StyleClass.OPEN_BRANCH_FROM),
+                ("To", "target", StyleClass.OPEN_BRANCH_TO),
+            )
+            if marker in classes
+        ]
+        if open_ends:
+            rows.append(
+                html.Div(
+                    [html.Strong(f"Branch {data['id']}"), html.Span("Open switch at " + " and ".join(open_ends))],
+                    className="branch-readings",
+                )
+            )
         if ends:
             rows.append(
                 html.Div(
