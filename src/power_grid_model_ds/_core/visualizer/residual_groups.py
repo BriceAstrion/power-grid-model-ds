@@ -22,7 +22,23 @@ QUANTITIES = {
 }
 _PAIR_SIZE = 2
 _COLORS = ("#0055a4", "#b43b00", "#007455", "#783da5", "#a21859", "#435563")
-_DASHES = ("solid", "dash", "dot", "dashdot", "longdash")
+_DASHES = {
+    "u_measured": "solid",
+    "p_measured": "dash",
+    "q_measured": "dot",
+    "i_measured": "dashdot",
+    "i_angle_measured": "longdash",
+}
+_SYMBOLS = ("circle", "square", "diamond", "triangle-up", "cross", "x")
+
+
+def _node_colors(groups):
+    """Assign colours across all eligible groups before filtering the visible sensors."""
+    nodes = sorted({row.node for rows in groups.values() for row in rows})
+    return {
+        node: _COLORS[i] if i < len(_COLORS) else f"hsl({(i * 137.508) % 360:.3f},65%,36%)"
+        for i, node in enumerate(nodes)
+    }
 
 
 def measurement_node(grid, group, sensor_id):
@@ -51,6 +67,7 @@ class Residual(NamedTuple):
     axis: list[int]
     key: str
     figure: Any
+    quantity: str
 
 
 def group_residuals(prepared, grid):
@@ -70,7 +87,7 @@ def group_residuals(prepared, grid):
             continue
         if node is not None:
             groups[selection["column"]].append(
-                Residual(node, selection["id"], meta["scenario_indices"], card.key, graph.figure)
+                Residual(node, selection["id"], meta["scenario_indices"], card.key, graph.figure, selection["column"])
             )
     return {
         q: rows
@@ -210,6 +227,7 @@ def same_comparison(choices, rendered):
 def select_residuals(groups, active, choices):
     """Keep unselected diagnostic plots separate, including incomplete selections."""
     controls = []
+    colors = _node_colors(groups)
     overlays = []
     combined = set()
     for quantity, requested in zip(QUANTITIES, choices, strict=True):
@@ -225,7 +243,7 @@ def select_residuals(groups, active, choices):
             if chosen:
                 hint += " Clear the selection to include all."
         if len({row.node for row in subset}) > 1:
-            overlays.append(combined_card(quantity, subset))
+            overlays.append(combined_card(quantity, subset, colors))
             combined.update(row.key for row in subset)
         elif rows:
             hint = "Select sensors on at least two different nodes. Residuals are shown separately."
@@ -233,23 +251,27 @@ def select_residuals(groups, active, choices):
     return overlays, combined, controls
 
 
-def combined_card(quantity, rows):
+def combined_card(quantity, rows, colors):
     """Reuse the original traces, including gap markers and hover values."""
     traces = []
     warnings = []
     layout = rows[0].figure.layout.to_plotly_json()
     layout.pop("meta", None)
     layout.pop("annotations", None)
-    for index, row in enumerate(rows):
+    by_node = defaultdict(list)
+    for row in rows:
+        by_node[row.node].append(row.sensor)
+    for row in rows:
         label = f"Node {row.node} · Sensor {row.sensor}"
-        color = _COLORS[index % len(_COLORS)]
+        sensors = by_node[row.node]
+        symbol = _SYMBOLS[sorted(sensors).index(row.sensor) % len(_SYMBOLS)] if len(sensors) > 1 else None
         diagnostic = row.figure.to_plotly_json()
         warnings.extend(
             html.Li(f"{label} — {a['text']}")
             for a in diagnostic["layout"].get("annotations", [])
             if a.get("yref") == "paper"
         )
-        traces.extend(_series(diagnostic, row.key, label, index, color))
+        traces.extend(_series(diagnostic, row, label, colors[row.node], symbol))
     reference = next((r.figure.layout.to_plotly_json() for r in rows if r.figure.layout.shapes), {})
     layout["shapes"] = reference.get("shapes", [])
     layout["annotations"] = [a for a in reference.get("annotations", []) if a.get("yref") != "paper"]
@@ -276,12 +298,17 @@ def combined_card(quantity, rows):
     )
 
 
-def _series(diagnostic, key, label, index, color):
+def _series(diagnostic, row, label, color, symbol):
     """Style each sensor and its isolated points as a single legend group."""
     for part, source in enumerate(diagnostic["data"]):
-        trace = dict(source, name=label, legendgroup=key, showlegend=part == 0)
-        trace["line"] = {**source.get("line", {}), "color": color, "dash": _DASHES[index % len(_DASHES)]}
+        trace = dict(source, name=label, legendgroup=row.key, showlegend=part == 0)
+        trace["line"] = {**source.get("line", {}), "color": color, "dash": _DASHES[row.quantity]}
         trace["marker"] = {**source.get("marker", {}), "color": color}
+        if symbol:
+            trace["marker"]["symbol"] = symbol
+            if trace.get("mode") == "lines":
+                trace["mode"] = "lines+markers"
+                trace["marker"].update(size=6, maxdisplayed=10)
         trace["hovertemplate"] = f"<b>{label}</b><br>" + source.get("hovertemplate", "")
         yield trace
 

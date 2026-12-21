@@ -78,7 +78,11 @@ def test_combine_and_restore(quantity, start):
     }
     lines = [line for line in plot["data"] if line["showlegend"]]
     assert [line["name"] for line in lines] == [f"Node 1 · Sensor {start}", f"Node 2 · Sensor {start + 1}"]
-    assert lines[0]["line"]["dash"] != lines[1]["line"]["dash"]
+    assert {line["line"]["dash"] for line in lines} == {
+        "u_measured": {"solid"},
+        "p_measured": {"dash"},
+        "q_measured": {"dot"},
+    }[quantity]
     assert lines[0]["line"]["color"] != lines[1]["line"]["color"]
     assert len(plot["layout"]["shapes"]) == 1
     assert len(cards[0].children[1].children) == 2
@@ -133,7 +137,8 @@ def test_three_voltage_residuals():
     lines = [line for line in cards[0].children[0].figure["data"] if line["showlegend"]]
     assert len(cards) == 4
     assert len({line["name"] for line in lines}) == 3
-    assert len({line["line"]["dash"] for line in lines}) == 3
+    assert {line["line"]["dash"] for line in lines} == {"solid"}
+    assert len({line["line"]["color"] for line in lines}) == 3
 
 
 @pytest.mark.usefixtures("workspace")
@@ -218,6 +223,7 @@ def test_current_residuals(monkeypatch, quantity):
     )
     assert active == [field]
     traces = cards[0].children[0].figure["data"]
+    assert {t["line"]["dash"] for t in traces} == {"dashdot" if quantity == "i" else "longdash"}
     np.testing.assert_allclose([float(t["customdata"][0][0]) for t in traces], [2, 3])
 
 
@@ -249,3 +255,38 @@ def test_full_selection_skips_replot(choice):
     assert not es.residuals.same_comparison([["b", "c"]], rendered)
     partial = es.residuals.rendered_picks([options, ["a", "b"], False, ""])
     assert not es.residuals.same_comparison([choice], partial)
+
+
+@pytest.mark.usefixtures("workspace")
+def test_color_identifies_node_across_reversed_sensor_orders():
+    selections = [sensor(101), sensor(102), sensor(202, "p_measured"), sensor(201, "p_measured")]
+    cards, _, _ = es.render_retained_workspace(selections, [], ["u_measured", "p_measured"], 2)
+
+    def colors(card):
+        return {t["name"].split(" · ")[0]: t["line"]["color"] for t in card.children[0].figure["data"]}
+
+    assert colors(cards[0]) == colors(cards[1])
+    for card in cards[:2]:
+        for trace in card.children[0].figure["data"]:
+            assert trace["marker"]["color"] == trace["line"]["color"]
+
+
+@pytest.mark.usefixtures("workspace")
+def test_filter_does_not_reassign_node_colors():
+    es.get_grid().sym_voltage_sensor.measured_object = [1, 2, 3]
+    selections = [sensor(sid) for sid in (101, 102, 103)]
+
+    def colors(picks):
+        cards, *_ = es.render_retained_workspace(selections, [], ["u_measured"], 2, [picks, [], [], [], []])
+        return [t["line"]["color"] for t in cards[0].children[0].figure["data"] if t["showlegend"]]
+
+    assert colors(["sym_voltage_sensor|102|u_measured", "sym_voltage_sensor|103|u_measured"]) == colors([])[1:]
+
+
+@pytest.mark.usefixtures("workspace")
+def test_same_node_sensors_share_line_but_have_different_symbols():
+    cards, _, _ = es.render_retained_workspace([sensor(101), sensor(102), sensor(103)], [], ["u_measured"], 2)
+    first, other, last = [t for t in cards[0].children[0].figure["data"] if t["showlegend"]]
+    assert first["line"] == last["line"]
+    assert first["marker"]["symbol"] != last["marker"]["symbol"]
+    assert other["mode"] == "lines"
