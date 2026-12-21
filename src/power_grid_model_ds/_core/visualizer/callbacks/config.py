@@ -31,6 +31,7 @@ from power_grid_model_ds._core.visualizer.electrical_uncertainty import (
     extract_uncertainty_relative_values,
     get_available_electrical_quantities,
 )
+from power_grid_model_ds._core.visualizer.feeder_colors import feeder_legend
 from power_grid_model_ds._core.visualizer.layout.cytoscape_styling import BRANCH_WIDTH, NODE_SIZE
 from power_grid_model_ds._core.visualizer.layout.generator_rendering import prepare_generator_rendering
 from power_grid_model_ds._core.visualizer.layout.header_config import LayoutOptions
@@ -135,6 +136,12 @@ def update_arrows(show_arrows, stored_stylesheet, current_stylesheet):
         return updated
 
     return apply_arrow_setting(stored_stylesheet), apply_arrow_setting(current_stylesheet)
+
+
+@callback(Output("show-feeder-colours", "disabled"), Input("parsed-elements-store", "data"))
+def disable_feeder_control(elements):
+    """Only enable the control when the grid supplies a feeder palette."""
+    return not any("feeder_color" in item["data"] for item in (elements or {}).values())
 
 
 @callback(
@@ -332,10 +339,17 @@ def _prepare_appliance_elements(  # noqa: PLR0913, PLR0917
     return elements, new_position_state
 
 
+def _apply_feeder_preference(elements, show_feeders):
+    """Remove inactive colours from the display copy, preserving the stored palette."""
+    if not show_feeders:
+        for element in elements:
+            element["data"].pop("feeder_color", None)
+
+
 def _electrical_display(elements, component, quantity, scenario_number, *, mode="absolute", display_unit=None):  # noqa: PLR0913  # pylint: disable=too-many-arguments
     """Apply scalar heatmap colours and return the corresponding legend."""
     if not component or not quantity or quantity == "none":
-        return clear_electrical_colors(elements), ""
+        return clear_electrical_colors(elements), feeder_legend(elements)
 
     if scenario_number is None:
         return clear_electrical_colors(elements), "Select a scenario to display electrical values."
@@ -377,6 +391,7 @@ def _electrical_display(elements, component, quantity, scenario_number, *, mode=
     Output("electrical-quantity-legend", "children"),
     Output("node-position-state-store", "data"),
     inputs={
+        "show_feeders": Input("show-feeder-colours", "value"),
         "show_appliances": Input("show-appliances-store", "data"),
         "component": Input("electrical-component-dropdown", "value"),
         "quantity": Input("electrical-quantity-dropdown", "value"),
@@ -401,6 +416,7 @@ def update_appliances(  # pylint: disable=too-many-arguments,too-many-positional
     position_state=None,
     current_layout=None,
     *,
+    show_feeders=False,
     mode="absolute",
     display_unit=None,
 ):
@@ -411,6 +427,7 @@ def update_appliances(  # pylint: disable=too-many-arguments,too-many-positional
     elements, new_position_state = _prepare_appliance_elements(
         show_appliances, node_scale, parsed_elements, current_elements, position_state, current_layout
     )
+    _apply_feeder_preference(elements, show_feeders)
     elements, legend_content = _electrical_display(
         elements, component, quantity, scenario_number, mode=mode, display_unit=display_unit
     )

@@ -29,6 +29,7 @@ from power_grid_model_ds._core.visualizer.electrical_quantity_utils import (
     get_scenario_count,
 )
 from power_grid_model_ds._core.visualizer.electrical_uncertainty import get_available_electrical_quantities
+from power_grid_model_ds._core.visualizer.feeder_colors import FeederColors, assign_feeders
 from power_grid_model_ds._core.visualizer.layout.cytoscape_html import (
     get_cytoscape_html,
 )
@@ -325,12 +326,13 @@ def _get_electrical_quantity_controls(
     )
 
 
-def get_app_layout(grid: Grid) -> html.Div:
+def get_app_layout(grid: Grid, *, feeder_colors: FeederColors = True) -> html.Div:
     """Build the PGM-DS visualiser application layout."""
     columns_store = _get_columns_store(grid)
 
     layout = get_default_graph_layout(grid.node)
     viz_elements_dict = parse_element_data(grid)
+    assign_feeders(viz_elements_dict, grid, feeder_colors)
 
     # Separate overlapping nodes for display without changing the original topology.
     display_elements_dict = separate_coincident_nodes(

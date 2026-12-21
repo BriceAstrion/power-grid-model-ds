@@ -460,6 +460,14 @@ DEFAULT_STYLESHEET = [
     _SELECTED_LINK_STYLE,
     _SELECTED_GENERIC_BRANCH_STYLE,
     _SELECTED_ASYM_LINE_STYLE,
+    {
+        "selector": "edge.feeder-coloured[feeder_color]",
+        "style": {
+            "line-color": "data(feeder_color)",
+            "target-arrow-color": "data(feeder_color)",
+            "source-arrow-color": "data(feeder_color)",
+        },
+    },
     # Keep the direction visible when either endpoint carries a reading.
     {
         "selector": "edge.terminal-from, edge.terminal-to",

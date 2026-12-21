@@ -8,6 +8,7 @@ from copy import deepcopy
 from math import atan2, degrees, hypot
 from typing import Any
 
+from power_grid_model_ds._core.visualizer.feeder_colors import FEEDER_CLASS
 from power_grid_model_ds._core.visualizer.layout.colors import CYTO_COLORS
 from power_grid_model_ds._core.visualizer.styling_classification import StyleClass
 from power_grid_model_ds._core.visualizer.transformer_constants import (
@@ -74,8 +75,12 @@ def _create_transformer_visuals(
                 "group": TRANSFORMER_SYMBOL_GROUP,
                 "component_id": transformer_id,
                 "symbol_angle": angle,
-                "symbol_color": CYTO_COLORS[StyleClass.TRANSFORMER],
-                "symbol_selected_color": CYTO_COLORS["selected_transformer"],
+                "symbol_color": data["feeder_color"]
+                if FEEDER_CLASS in classes
+                else CYTO_COLORS[StyleClass.TRANSFORMER],
+                "symbol_selected_color": data["feeder_color"]
+                if FEEDER_CLASS in classes
+                else CYTO_COLORS["selected_transformer"],
                 "associated_ids": deepcopy(data.get("associated_ids", {})),
                 VISUAL_ONLY_KEY: True,
             },

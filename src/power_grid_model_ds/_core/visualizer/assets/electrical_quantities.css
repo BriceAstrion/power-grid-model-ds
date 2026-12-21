@@ -417,3 +417,67 @@
     color: #c7e4ff;
     font-size: 15px;
 }
+
+.feeder-key {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 22px;
+    max-height: 92px;
+    overflow-y: auto;
+    font-size: 15px;
+    color: #fff;
+}
+.feeder-key > span { display: inline-flex; align-items: center; gap: 8px; }
+.feeder-key > span > span {
+    width: 26px;
+    height: 5px;
+    border-radius: 2px;
+    outline: 1px solid #ffffff50;
+}
+
+/* Give Config the space left by the menu, keeping each control intact. */
+.visualiser-header {
+    display: flex;
+    flex-wrap: wrap;
+    row-gap: 1rem;
+    align-items: center;
+}
+
+.visualiser-header:has(#header-config-panel[style*="flex"]) #header-left-col {
+    flex: 1 0 max-content;
+    width: auto;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+#header-right-col:has(#header-config-panel[style*="flex"]) {
+    flex: 3 1 max-content;
+    width: auto;
+    min-width: 0;
+}
+
+#header-config-panel {
+    flex-wrap: wrap;
+    gap: 0.75rem 1.25rem;
+    justify-content: space-evenly;
+}
+
+#header-config-panel > * {
+    flex: 0 0 auto;
+}
+
+#header-config-panel .form-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    white-space: nowrap;
+    padding: 0;
+    margin: 0;
+}
+
+#header-config-panel .form-check input,
+#header-config-panel .form-check label {
+    float: none;
+    margin: 0;
+}
