@@ -340,7 +340,7 @@
         const selected = symbol.selected();
         const color = selected ? symbol.data("symbol_selected_color") : symbol.data("symbol_color");
         ctx.strokeStyle = color || "#398de0";
-        ctx.lineWidth = STROKE;
+        ctx.lineWidth = selected && color === symbol.data("symbol_color") ? STROKE * 1.6 : STROKE;
         ctx.lineCap = "butt";
         const original = cy.getElementById(transformerId);
         const classes = original.empty() ? "" : original.classes();

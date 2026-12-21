@@ -8,6 +8,8 @@ from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from typing import Any
 
+from power_grid_model_ds._core.visualizer.feeder_colors import FEEDER_CLASS
+
 SENSOR_GROUPS = frozenset(
     {
         "sym_voltage_sensor",
@@ -180,6 +182,8 @@ def apply_electrical_colors(
 
     for element in updated_elements:
         _remove_electrical_styling(element)
+        if "feeder_color" in element.get("data", {}):
+            element["classes"] = " ".join(c for c in element["classes"].split() if c != FEEDER_CLASS)
 
         data = element.get("data", {})
 
@@ -228,6 +232,8 @@ def clear_electrical_colors(
 
     for element in updated_elements:
         _remove_electrical_styling(element)
+        if "feeder_color" in element.get("data", {}) and FEEDER_CLASS not in element["classes"].split():
+            element["classes"] += " " + FEEDER_CLASS
 
     return updated_elements
 

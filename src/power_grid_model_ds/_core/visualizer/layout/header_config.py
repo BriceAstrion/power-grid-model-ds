@@ -38,7 +38,7 @@ EDGE_SCALE_HTML = [
 
 _SCALING_DIV = html.Div(
     NODE_SCALE_HTML + EDGE_SCALE_HTML,
-    style={"margin": "0 20px 0 10px", "display": "flex", "align-items": "center"},
+    style={"display": "flex", "align-items": "center"},
 )
 
 
@@ -70,7 +70,7 @@ _LAYOUT_DROPDOWN = html.Div(
         options=_LAYOUT_DROPDOWN_OPTIONS,  # type: ignore[arg-type]
         style={"width": "200px"},
     ),
-    style={"margin": "0 20px 0 10px", "color": "black"},
+    style={"color": "black"},
 )
 
 
@@ -79,7 +79,6 @@ _ARROWS_CHECKBOX = dbc.Checkbox(
     label="Show arrows",
     value=True,
     label_style={"color": "white"},
-    style={"margin-top": "10px", "margin-left": "50px"},
 )
 
 _SHOW_APPLIANCES_CHECKBOX = dbc.Checkbox(
@@ -87,7 +86,13 @@ _SHOW_APPLIANCES_CHECKBOX = dbc.Checkbox(
     label="Show appliances",
     value=False,
     label_style={"color": "white"},
-    style={"margin-top": "10px", "margin-left": "10px", "margin-right": "50px"},
 )
 
-CONFIG_ELEMENTS = [_LAYOUT_DROPDOWN, _ARROWS_CHECKBOX, _SHOW_APPLIANCES_CHECKBOX, _SCALING_DIV]
+_SHOW_FEEDERS = dbc.Checkbox(
+    id="show-feeder-colours",
+    label="Show feeder colours",
+    value=False,
+    label_style={"color": "white"},
+)
+
+CONFIG_ELEMENTS = [_LAYOUT_DROPDOWN, _ARROWS_CHECKBOX, _SHOW_APPLIANCES_CHECKBOX, _SHOW_FEEDERS, _SCALING_DIV]

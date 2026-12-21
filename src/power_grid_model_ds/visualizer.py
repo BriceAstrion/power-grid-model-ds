@@ -12,6 +12,7 @@ try:
     from power_grid_model_ds import Grid
     from power_grid_model_ds._core.visualizer import server_state
     from power_grid_model_ds._core.visualizer.app import GOOGLE_FONTS, MDBOOTSTRAP, get_app_layout
+    from power_grid_model_ds._core.visualizer.feeder_colors import FeederColors
     from power_grid_model_ds._core.visualizer.grid_utils import dynamic_grid_obj_from_grid, extend_grid_dynamically
     from power_grid_model_ds._core.visualizer.html_export import generate_standalone_html
     from power_grid_model_ds._core.visualizer.layout.cytoscape_styling import DEFAULT_STYLESHEET
@@ -72,6 +73,7 @@ def visualize(  # noqa: PLR0913 - preserve existing API with optional timestamps
     *,
     timestamps: tuple[str, ...] | list[str] | None = None,
     node_coordinates: NodeCoordinates | None = None,
+    feeder_colors: FeederColors = True,
 ) -> None:
     """Visualize the Grid.
 
@@ -80,6 +82,12 @@ def visualize(  # noqa: PLR0913 - preserve existing API with optional timestamps
 
     timestamps: tuple[str, ...] | list[str] | None
         Optional observation timestamps for F05 date-and-time selection.
+
+    feeder_colors: bool or mapping from feeder branch IDs to #RRGGBB strings
+        Config starts with Show feeder colours unchecked. True supplies an automatic palette
+        based on feeder_branch_id. False disables the option. A mapping overrides
+        the automatic palette for the supplied IDs. Unassigned branches retain their
+        standard styling. Active heatmaps temporarily hide the feeder palette.
 
     node_coordinates: optional mapping or CSV path
         Map integer node IDs to (x, y) pairs or supply a UTF-8 CSV with header node_id,x,y.
@@ -119,5 +127,5 @@ def visualize(  # noqa: PLR0913 - preserve existing API with optional timestamps
             GOOGLE_FONTS,
         ],
     )
-    app.layout = get_app_layout(grid)
+    app.layout = get_app_layout(grid, feeder_colors=feeder_colors)
     app.run(debug=debug, port=port, threaded=False)

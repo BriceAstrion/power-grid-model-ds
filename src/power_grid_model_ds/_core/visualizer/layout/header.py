@@ -70,8 +70,9 @@ HEADER_HTML = dbc.Row(
         "color": "white",
         "padding": "1rem 0",
         "margin": 0,
-        "height": "90px",
+        "minHeight": "90px",
         "width": "100%",
     },
+    className="visualiser-header",
     align="center",
 )
