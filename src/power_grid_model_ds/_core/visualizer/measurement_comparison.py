@@ -204,13 +204,13 @@ def _require_dense_ids(dataset: BatchDataset, component: ComponentType) -> NDArr
     return component_data
 
 
-def _get_estimated_voltages(output_data: BatchDataset, node_id: int) -> NDArray[np.float64]:
+def _get_estimated_voltages(output_data: BatchDataset, node_id: int, field: str = "u") -> NDArray[np.float64]:
     """Return calculated node voltages, preserving missing scenarios as NaN."""
     node_output = _require_dense_ids(output_data, ComponentType.node)
-    if node_output.dtype.names is None or "u" not in node_output.dtype.names:
-        raise ValueError("Node output must contain a 'u' field")
+    if node_output.dtype.names is None or field not in node_output.dtype.names:
+        raise ValueError(f"Node output must contain a '{field}' field")
 
-    scenario_indices, voltages = get_attr_data_from_dataset(output_data, ComponentType.node, "u", node_id)
+    scenario_indices, voltages = get_attr_data_from_dataset(output_data, ComponentType.node, field, node_id)
     if len(np.unique(scenario_indices)) != len(scenario_indices):
         raise ValueError(f"Duplicate node ID {node_id} in output")
 
@@ -224,7 +224,7 @@ def _apply_sensor_updates(  # noqa: PLR0913  # pylint: disable=too-many-argument
     scenario_count: int,
     sensor_id: int,
     measured: NDArray[np.float64],
-    sigma: NDArray[np.float64],
+    sigma: NDArray[np.float64] | None,
     *,
     component: ComponentType = ComponentType.sym_voltage_sensor,
     measurement_attribute: str = "u_measured",
@@ -243,7 +243,7 @@ def _apply_sensor_updates(  # noqa: PLR0913  # pylint: disable=too-many-argument
         raise ValueError("Sensor updates require structured component data")
 
     for attribute, target in ((measurement_attribute, measured), (sigma_attribute, sigma)):
-        if attribute not in field_names:
+        if target is None or attribute not in field_names:
             continue
         scenario_indices, values = get_attr_data_from_dataset(update_data, component, attribute, sensor_id)
         if len(np.unique(scenario_indices)) != len(scenario_indices):
@@ -627,3 +627,56 @@ def get_sigma_bounds(
         raise ValueError("Sigma shape does not match measured data")
     sigma = np.where(np.isfinite(sigma), sigma, np.nan)
     return measured - multiplier * sigma, measured + multiplier * sigma
+
+
+def wrapped_angle_difference(measured: np.ndarray, estimated: np.ndarray) -> np.ndarray:
+    """Return measured minus estimated in radians, wrapped to (-pi, pi]."""
+    measured = np.asarray(measured, dtype=np.float64)
+    estimated = np.asarray(estimated, dtype=np.float64)
+    if measured.shape != estimated.shape:
+        raise ValueError("Measured and estimated angles must have matching shapes")
+    with np.errstate(invalid="ignore"):
+        difference = (measured - estimated + np.pi) % (2 * np.pi) - np.pi
+    return np.where(np.isfinite(difference) & (difference <= -np.pi), np.pi, difference)
+
+
+def get_symmetric_voltage_angle_comparison(
+    grid: Grid,
+    update_data: BatchDataset | None,
+    output_data: BatchDataset | None,
+    sensor_id: int,
+) -> "MeasurementComparison | None":
+    """Align voltage-angle measurements with node angle results (radians).
+
+    No angular sigma is available in the symmetric voltage sensor schema.
+    """
+    sensors = grid.sym_voltage_sensor
+    matches = np.flatnonzero(sensors.id == sensor_id)
+    if matches.size != 1:
+        raise ValueError(f"Expected exactly one voltage sensor with ID {sensor_id}")
+    if output_data is None or ComponentType.node not in output_data:
+        return None
+
+    node_output = output_data[ComponentType.node]
+    if not isinstance(node_output, np.ndarray) or node_output.ndim != DENSE_BATCH_NDIM:
+        return None
+    names = node_output.dtype.names
+    if names is None or not {"id", "u_angle"}.issubset(names):
+        return None
+    field_dtype = node_output.dtype.fields["u_angle"][0]
+    if field_dtype.subdtype is not None:
+        return None
+
+    scenario_count = node_output.shape[0]
+    node_id = int(sensors.measured_object[int(matches[0])])
+    estimated = _get_estimated_voltages(output_data, node_id, "u_angle")
+    measured = np.full(scenario_count, float(sensors.u_angle_measured[int(matches[0])]), dtype=np.float64)
+    _apply_sensor_updates(
+        update_data, scenario_count, sensor_id, measured, None, measurement_attribute="u_angle_measured"
+    )
+    return MeasurementComparison(
+        scenario_indices=np.arange(scenario_count, dtype=np.intp),
+        measured=measured,
+        estimated=estimated,
+        sigma=None,
+    )

@@ -13,6 +13,8 @@ from power_grid_model_ds._core.visualizer.measurement_comparison import (
     MeasurementComparison,
     VoltageComparison,
     get_measurement_sigma_bounds,
+    get_symmetric_voltage_angle_comparison,
+    wrapped_angle_difference,
 )
 
 
@@ -26,6 +28,7 @@ class ComparisonPlotOptions:
     sensor_id: int | None = None
     comparison_type: str | None = None
     measurement_attribute: str | None = None
+    angular: bool = False
 
 
 def create_measurement_comparison_figure(  # noqa: PLR0913  # pylint: disable=too-many-arguments
@@ -82,20 +85,26 @@ def create_measurement_comparison_figure(  # noqa: PLR0913  # pylint: disable=to
             )
         )
 
-    fig.add_trace(
-        go.Scatter(
-            x=comparison.scenario_indices,
-            y=comparison.measured,
-            mode="lines",
-            name=f"Measured {options.quantity}",
-            line={"width": 2, "color": "royalblue"},
+    measured_trace = {
+        "x": comparison.scenario_indices,
+        "y": comparison.measured,
+        "mode": "markers" if options.angular else "lines",
+        "name": f"Measured {options.quantity}",
+        "line": {"width": 2, "color": "royalblue"},
+    }
+    if options.angular:
+        measured_trace["customdata"] = wrapped_angle_difference(comparison.measured, comparison.estimated)
+        measured_trace["hovertemplate"] = (
+            "Scenario %{x}<br>Measured %{y:.5f} rad"
+            "<br>Wrapped measured - estimated %{customdata:.5f} rad<extra>%{fullData.name}</extra>"
         )
-    )
+
+    fig.add_trace(go.Scatter(**measured_trace))
     fig.add_trace(
         go.Scatter(
             x=comparison.scenario_indices,
             y=comparison.estimated,
-            mode="lines",
+            mode="markers" if options.angular else "lines",
             name=f"{estimated_label} {options.quantity}",
             line={"width": 2, "color": "darkorange", "dash": "dash"},
         )
@@ -133,3 +142,22 @@ def create_measurement_comparison_figure(  # noqa: PLR0913  # pylint: disable=to
 
     fig.update_layout(**layout)
     return fig
+
+
+def create_angle_figure(grid, updates, output, sensor_id: int) -> go.Figure | None:
+    """Compare voltage angles without using voltage magnitude uncertainty."""
+    comparison = get_symmetric_voltage_angle_comparison(grid, updates, output, sensor_id)
+    if comparison is None:
+        return None
+    return create_measurement_comparison_figure(
+        comparison,
+        ComparisonPlotOptions(
+            title=f"sym_voltage_sensor - voltage angle comparison - id={sensor_id}",
+            quantity="voltage angle",
+            unit="rad",
+            sensor_id=sensor_id,
+            comparison_type="sym_voltage_sensor",
+            measurement_attribute="u_angle_measured",
+            angular=True,
+        ),
+    )

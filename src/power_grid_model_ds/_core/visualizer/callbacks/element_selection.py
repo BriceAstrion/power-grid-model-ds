@@ -27,6 +27,7 @@ from power_grid_model_ds._core.visualizer.callbacks.standalone_uncertainty_reten
 )
 from power_grid_model_ds._core.visualizer.comparison_plot import (
     ComparisonPlotOptions,
+    create_angle_figure,
     create_measurement_comparison_figure,
 )
 from power_grid_model_ds._core.visualizer.graph_selections import (
@@ -655,17 +656,19 @@ def cell_selection_graph(selected_cell, sigma_multiplier, node_data=None, edge_d
             return go.Figure(), hidden, retained_controls or hidden
     except (KeyError, TypeError, ValueError):
         return go.Figure(), hidden, retained_controls or hidden
-    if comp_type == ComponentType.sym_voltage_sensor and column == "u_measured":
+    result = None
+    if comp_type == ComponentType.sym_voltage_sensor and column == "u_angle_measured":
+        angle = create_angle_figure(get_grid(), get_update_data(), get_output_data(), component_id)
+        if angle is not None:
+            result = (angle, {"display": "block"}, hidden)
+    elif comp_type == ComponentType.sym_voltage_sensor and column == "u_measured":
         result = _try_voltage_comparison(component_id, sigma_multiplier)
-        if result is not None:
-            return (*result[:2], retained_controls if retained_controls is not None else result[2])
-    if (comp_type == ComponentType.sym_power_sensor and column in ("p_measured", "q_measured")) or (
+    elif (comp_type == ComponentType.sym_power_sensor and column in ("p_measured", "q_measured")) or (
         comp_type == ComponentType.sym_current_sensor and column in ("i_measured", "i_angle_measured")
     ):
         result = _flow_comparison_graph(component_id, column, sigma_multiplier)
-        if result is not None:
-            return (*result[:2], retained_controls if retained_controls is not None else result[2])
-    result = _create_attribute_graph(comp_type, component_id, column)
+    if result is None:
+        result = _create_attribute_graph(comp_type, component_id, column)
     return (*result[:2], retained_controls if retained_controls is not None else result[2])
 
 
