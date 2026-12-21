@@ -9,11 +9,11 @@ from unittest.mock import patch
 import plotly.graph_objects as go
 from dash import dcc, html
 
-from power_grid_model_ds._core.visualizer.callbacks.retained_attributes import (
+from power_grid_model_ds._core.visualizer.callbacks.element_selection import (
     render_retained_graphs,
 )
 
-_CALLBACK_PATH = "power_grid_model_ds._core.visualizer.callbacks.retained_attributes.cell_selection_graph"
+_CALLBACK_PATH = "power_grid_model_ds._core.visualizer.callbacks.element_selection.cell_selection_graph"
 
 SENSOR_A = {
     "group": "sym_voltage_sensor",
@@ -45,8 +45,8 @@ def test_two_selections_produce_two_graph_cards():
     with patch(
         _CALLBACK_PATH,
         side_effect=[
-            (_figure([230, 231, 232]), {"display": "block"}),
-            (_figure([235, 236, 237]), {"display": "block"}),
+            (_figure([230, 231, 232]), {"display": "block"}, {}),
+            (_figure([235, 236, 237]), {"display": "block"}, {}),
         ],
     ) as renderer:
         cards = render_retained_graphs(
@@ -72,11 +72,12 @@ def test_retained_graphs_use_current_sigma_multiplier():
         return_value=(
             _figure([230, 231, 232]),
             {"display": "block"},
+            {},
         ),
     ) as renderer:
         render_retained_graphs([SENSOR_A], 3.0)
 
-    renderer.assert_called_once_with(SENSOR_A, sigma_multiplier=3.0)
+    renderer.assert_called_once_with(SENSOR_A, 3.0)
 
 
 def test_unavailable_graph_displays_message():
@@ -84,6 +85,7 @@ def test_unavailable_graph_displays_message():
         _CALLBACK_PATH,
         return_value=(
             go.Figure(),
+            {"display": "none"},
             {"display": "none"},
         ),
     ):
@@ -112,6 +114,7 @@ def test_each_graph_has_its_own_remove_button():
         return_value=(
             _figure([230, 231, 232]),
             {"display": "block"},
+            {},
         ),
     ):
         cards = render_retained_graphs(

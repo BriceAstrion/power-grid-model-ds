@@ -46,6 +46,7 @@ def test_creates_uncertainty_diagnostic_figure():
     assert figure.layout.title.text == "Normalized residual"
     assert figure.layout.xaxis.title.text == "Scenario Index"
     assert figure.layout.yaxis.title.text == "Absolute normalized residual"
+    assert figure.layout.yaxis.ticksuffix == " sigma"
     assert data[0].name == "Absolute normalized residual"
 
 

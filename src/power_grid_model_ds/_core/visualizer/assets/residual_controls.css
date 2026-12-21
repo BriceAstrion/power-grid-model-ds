@@ -54,35 +54,51 @@
     outline-offset: 3px;
 }
 
-#sigma-multiplier-input[type="number"] {
+#sigma-multiplier[type="number"] {
     appearance: textfield;
     /* Override the inline padding supplied by the validation callback. */
     padding-right: 5px !important;
 }
 
-#sigma-multiplier-input[type="number"]:focus {
+#sigma-multiplier[type="number"]:focus {
     appearance: auto;
     outline: none;
 }
 
-#sigma-multiplier-input:not(:focus)::-webkit-inner-spin-button,
-#sigma-multiplier-input:not(:focus)::-webkit-outer-spin-button {
+#sigma-multiplier:not(:focus)::-webkit-inner-spin-button,
+#sigma-multiplier:not(:focus)::-webkit-outer-spin-button {
     -webkit-appearance: none;
     margin: 0;
 }
 
-#sigma-multiplier-input:focus::-webkit-inner-spin-button {
+#sigma-multiplier:focus::-webkit-inner-spin-button {
     -webkit-appearance: auto;
     opacity: 1;
 }
 
-#retained-uncertainty-list:not(:empty) {
+#retained-graphs-container:not(:empty) {
     padding-top: 16px;
 }
 
+.residual-pickers {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+    column-gap: 16px;
+    align-items: start;
+}
+
 .residual-picker {
-    max-width: 46rem;
+    min-width: 0;
     padding: 4px 0 8px;
+}
+
+.residual-pickers:not(:has(.residual-picker:not([hidden]) ~ .residual-picker:not([hidden]))) .residual-picker {
+    max-width: 46rem;
+}
+
+.residual-picker > label {
+    display: block;
+    margin-bottom: 4px;
 }
 
 .residual-picker label {
@@ -113,4 +129,18 @@
 
 .residual-picker .dash-dropdown-option input[type="checkbox"] {
     margin: 0;
+}
+
+
+/* Summarise a complete residual sensor selection. */
+.residual-picker-all-selected .dash-dropdown-trigger .dash-dropdown-value-item {
+    display: none;
+}
+
+.residual-picker-all-selected .dash-dropdown-trigger .dash-dropdown-value::before {
+    content: "All sensors selected";
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: #424b55;
 }

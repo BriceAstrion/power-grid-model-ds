@@ -11,16 +11,13 @@ from power_grid_model_ds._core.visualizer.comparison_plot import (
     ComparisonPlotOptions,
     create_measurement_comparison_figure,
 )
-from power_grid_model_ds._core.visualizer.measurement_comparison import (
-    MeasurementComparison,
-    VoltageComparison,
-)
+from power_grid_model_ds._core.visualizer.measurement_comparison import MeasurementComparison
 
 
 @pytest.fixture
 def comparison():
     """Aligned measured, calculated, and uncertainty values."""
-    return VoltageComparison(
+    return MeasurementComparison(
         scenario_indices=np.array([0, 1, 2]),
         measured=np.array([230.0, 235.0, 230.0]),
         estimated=np.array([229.0, 231.0, 228.0]),
@@ -85,7 +82,7 @@ def test_shared_plotter_preserves_metadata(comparison, options):
 
 
 def test_shared_plotter_preserves_missing_values(options):
-    comparison = VoltageComparison(
+    comparison = MeasurementComparison(
         scenario_indices=np.array([0, 1]),
         measured=np.array([230.0, 230.0]),
         estimated=np.array([229.0, np.nan]),

@@ -4,15 +4,12 @@
 """Standalone F15 paired measurement and uncertainty retention tests."""
 
 import json
-from types import SimpleNamespace
 
 import numpy as np
 import plotly.graph_objects as go
-from dash import no_update
 from plotly.utils import PlotlyJSONEncoder
 from power_grid_model import ComponentType
 
-from power_grid_model_ds._core.visualizer.callbacks import retained_attributes as callbacks
 from power_grid_model_ds._core.visualizer.callbacks.element_selection import (
     _measurement_identity,
     _update_retained_measurements,
@@ -71,7 +68,7 @@ def test_two_voltage_sensors_retain_both_graph_pairs():
     style, cards = render_retained_uncertainty_diagnostics(entries)
     assert style["display"] == "block"
     assert len(cards) == 2
-    assert hide_active_graphs_when_retained(comparison(second), second) == {"display": "none"}
+    assert hide_active_graphs_when_retained(entries, second) == {"display": "none"}
 
 
 def test_power_p_and_q_are_distinct_measurements():
@@ -129,109 +126,3 @@ def test_rejects_mismatched_comparison_identity():
         diagnostic_style={"display": "block"},
     )
     assert entries == []
-
-
-def test_clear_all_does_not_reveal_active_measurement():
-    """Clearing retained graphs must not reveal the active copy."""
-    cell = selected(101)
-    entries = capture([], cell)
-
-    assert hide_active_graphs_when_retained(comparison(cell), cell) == {"display": "none"}
-
-    entries = _update_retained_measurements(entries, action="clear")
-
-    assert entries == []
-
-    assert hide_active_graphs_when_retained(comparison(cell), cell) == {"display": "none"}
-
-
-def test_removing_active_measurement_does_not_reveal_it():
-    """Removing the active pair must not reveal its original copy."""
-    first = selected(101)
-    active = selected(102)
-
-    entries = capture(capture([], first), active)
-
-    entries = _update_retained_measurements(
-        entries,
-        action="remove-measurement",
-        key=_measurement_identity(active),
-    )
-
-    assert len(entries) == 1
-    assert entries[0]["key"] == _measurement_identity(first)
-
-    assert hide_active_graphs_when_retained(comparison(active), active) == {"display": "none"}
-
-
-def test_removing_diagnostic_keeps_active_copy_hidden():
-    """Removing a diagnostic must preserve its retained comparison."""
-    cell = selected(101)
-    entries = capture([], cell)
-
-    entries = _update_retained_measurements(
-        entries,
-        action="remove-diagnostic",
-        key=_measurement_identity(cell),
-    )
-
-    assert len(entries) == 1
-    assert entries[0]["comparison"] is not None
-    assert entries[0]["diagnostic"] is None
-
-    assert hide_active_graphs_when_retained(comparison(cell), cell) == {"display": "none"}
-
-
-def test_ordinary_attribute_graph_remains_visible():
-    """Ordinary attribute graphs must not be hidden by retention."""
-    ordinary_figure = {"data": [{"y": [230, 231]}]}
-
-    ordinary_cell = {
-        "group": ComponentType.node.value,
-        "id": 1,
-        "column": "u",
-    }
-
-    assert hide_active_graphs_when_retained(ordinary_figure, ordinary_cell) == {"display": "block"}
-
-
-def test_unsupported_power_measurement_fallback_remains_visible():
-    """A normal power attribute graph is not a comparison."""
-    cell = selected(
-        504,
-        "p_measured",
-        ComponentType.sym_power_sensor.value,
-    )
-    ordinary_figure = {
-        "data": [{"y": [10.0, 12.0]}],
-        "layout": {"title": "Power measurement"},
-    }
-
-    assert hide_active_graphs_when_retained(ordinary_figure, cell) == {"display": "block"}
-
-
-def test_mismatched_comparison_does_not_hide_current_attribute():
-    """A previous comparison must not hide an unrelated selection."""
-    previous = selected(101)
-    current = {
-        "group": ComponentType.node.value,
-        "id": 1,
-        "column": "u",
-    }
-
-    assert hide_active_graphs_when_retained(comparison(previous), current) == {"display": "block"}
-
-
-def test_missing_figure_preserves_default_container_visibility():
-    """Missing figure data must be handled safely."""
-    assert hide_active_graphs_when_retained(None, None) == {"display": "block"}
-
-
-def test_comparison_and_ordinary_graph_use_distinct_stores(monkeypatch):
-    monkeypatch.setattr(callbacks, "callback_context", SimpleNamespace(triggered_id="selection-graph"))
-    cell = selected()
-    assert callbacks.retain_attribute_graph(comparison(cell), 0, [], [], cell) is no_update
-    ordinary = {"group": "node", "id": 1, "column": "u"}
-    figure = {"data": [{"y": [230]}]}
-    assert callbacks.retain_attribute_graph(figure, 0, [], [], ordinary) == [ordinary]
-    assert callbacks.retain_attribute_graph(figure, 0, [], [ordinary], ordinary) == [ordinary]

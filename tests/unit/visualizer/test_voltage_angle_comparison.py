@@ -10,7 +10,7 @@ from power_grid_model import ComponentType, initialize_array
 
 from power_grid_model_ds import Grid
 from power_grid_model_ds._core.visualizer.callbacks import element_selection as selection
-from power_grid_model_ds._core.visualizer.callbacks.retained_attributes import render_retained_graphs
+from power_grid_model_ds._core.visualizer.callbacks.element_selection import render_retained_graphs
 from power_grid_model_ds._core.visualizer.comparison_plot import (
     ComparisonPlotOptions,
     create_measurement_comparison_figure,
@@ -111,4 +111,4 @@ def test_retained_angle_uses_radians_without_voltage_magnitude_uncertainty(monke
     figure = card.children[2].figure
     assert len(figure.data) == 2
     assert "sigma" not in figure.layout.meta
-    assert selection.update_sigma_multiplier_visibility(figure.to_dict(), {"display": "block"}) == {"display": "none"}
+    assert selection.cell_selection_graph(cell, 3.0)[2] == {"display": "none"}

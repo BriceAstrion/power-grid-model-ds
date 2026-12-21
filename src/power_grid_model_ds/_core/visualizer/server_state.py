@@ -18,7 +18,11 @@ import numpy as np
 from power_grid_model import ComponentType, DatasetType, power_grid_meta_data
 from power_grid_model._core.errors import PowerGridError
 from power_grid_model.data_types import DenseBatchArray
-from power_grid_model.utils import get_dataset_batch_size, get_dataset_type, is_columnar
+from power_grid_model.utils import (
+    get_dataset_batch_size,
+    get_dataset_type,
+    is_columnar,
+)
 
 from power_grid_model_ds._core.model.grids.base import Grid
 
@@ -30,39 +34,47 @@ class _AppState:
     grid: Grid | None = None
     update_data: dict[ComponentType, DenseBatchArray] | None = None
     output_data: dict[ComponentType, DenseBatchArray] | None = None
+    timestamps: tuple[str, ...] | None = None
 
 
 _state = _AppState()
 
+_UPDATE_DATA = "update_data"
+_OUTPUT_DATA = "output_data"
 
-def _validate_dataset(
-    dataset: dict[ComponentType, DenseBatchArray] | None,
-    name: str,
-) -> int | None:
-    """Validate dense PGM batch arrays against the native dataset schema."""
+_ALLOWED_DATASET_TYPES = {
+    _UPDATE_DATA: frozenset({DatasetType.update}),
+    _OUTPUT_DATA: frozenset(
+        {
+            DatasetType.sym_output,
+            DatasetType.asym_output,
+            DatasetType.sc_output,
+        }
+    ),
+}
+
+
+def _validate_dataset(dataset: dict[ComponentType, DenseBatchArray] | None, name: str) -> int | None:
+    """Validate dense PGM arrays and return their scenario count."""
     if not dataset:
         return None
 
     for component, data in dataset.items():
         if is_columnar(data):
             raise NotImplementedError(f"{name}: columnar data is not supported for {component}")
+
         if not isinstance(data, np.ndarray) or data.ndim not in (1, 2):
             raise ValueError(f"{name}: {component} must be a 1D or 2D structured array")
+
         if data.dtype.names is None or "id" not in data.dtype.names:
             raise NotImplementedError(f"{name}: {component} requires an 'id' field")
 
-    # Empty datasets are allowed above; non-empty datasets must be identifiable.
     try:
         dataset_type = get_dataset_type(dataset)
     except (PowerGridError, ValueError, TypeError) as exc:
         raise ValueError(f"{name}: invalid or ambiguous PGM dataset schema") from exc
 
-    allowed_types = (
-        {DatasetType.update}
-        if name == "update_data"
-        else {DatasetType.sym_output, DatasetType.asym_output, DatasetType.sc_output}
-    )
-    if dataset_type not in allowed_types:
+    if dataset_type not in _ALLOWED_DATASET_TYPES[name]:
         raise ValueError(f"{name}: unsupported dataset type {dataset_type}")
 
     for component, data in dataset.items():
@@ -70,6 +82,7 @@ def _validate_dataset(
             expected_dtype = power_grid_meta_data[dataset_type][component].dtype
         except KeyError as exc:
             raise ValueError(f"{name}: unsupported component {component} for {dataset_type}") from exc
+
         if data.dtype != expected_dtype:
             raise ValueError(f"{name}: {component} dtype does not match {dataset_type} metadata")
 
@@ -79,30 +92,25 @@ def _validate_dataset(
         raise ValueError(f"{name}: inconsistent or invalid dataset dimensions") from exc
 
 
-def _validate_component_ids(
-    grid: Grid,
-    dataset: dict[ComponentType, DenseBatchArray] | None,
-    name: str,
-) -> None:
-    """Validate each supplied component against the base-grid IDs.
-
-    Updates contain unique subsets; outputs contain all grid IDs.
-    Component arrays absent from a dataset are allowed.
-    """
+def _validate_component_ids(grid: Grid, dataset: dict[ComponentType, DenseBatchArray] | None, name: str) -> None:
+    """Validate update subsets or complete output component IDs."""
     if not dataset:
         return
 
     for component, data in dataset.items():
         grid_ids = getattr(grid, component.value).id
         scenario_ids = (data["id"],) if data.ndim == 1 else data["id"]
+
         for scenario_index, ids in enumerate(scenario_ids):
-            if name == "update_data":
+            if name == _UPDATE_DATA:
                 if len(np.unique(ids)) != len(ids):
                     raise ValueError(f"{name}: duplicate IDs for {component} at scenario {scenario_index}")
+
                 if not np.all(np.isin(ids, grid_ids)):
                     raise ValueError(
                         f"{name}: IDs must be a subset of grid IDs for {component} at scenario {scenario_index}"
                     )
+
             elif len(ids) != len(grid_ids) or not np.array_equal(np.sort(ids), np.sort(grid_ids)):
                 raise ValueError(f"{name}: IDs must match grid IDs for {component} at scenario {scenario_index}")
 
@@ -111,29 +119,37 @@ def _validate_datasets(
     grid: Grid,
     update_data: dict[ComponentType, DenseBatchArray] | None,
     output_data: dict[ComponentType, DenseBatchArray] | None,
-) -> None:
-    """Validate dataset representations, scenario counts and base-grid IDs."""
-    update_count = _validate_dataset(update_data, "update_data")
-    output_count = _validate_dataset(output_data, "output_data")
+) -> int | None:
+    """Validate dataset schemas, scenario counts and component IDs."""
+    update_count = _validate_dataset(update_data, _UPDATE_DATA)
+    output_count = _validate_dataset(output_data, _OUTPUT_DATA)
 
     if update_count is not None and output_count is not None and update_count != output_count:
         raise ValueError("Update and output datasets must have the same scenario count")
 
-    _validate_component_ids(grid, update_data, "update_data")
-    _validate_component_ids(grid, output_data, "output_data")
+    _validate_component_ids(grid, update_data, _UPDATE_DATA)
+    _validate_component_ids(grid, output_data, _OUTPUT_DATA)
+
+    return update_count if update_count is not None else output_count
 
 
 def set_app_state(
     grid: Grid,
     update_data: dict[ComponentType, DenseBatchArray] | None = None,
     output_data: dict[ComponentType, DenseBatchArray] | None = None,
+    *,
+    timestamps: tuple[str, ...] | None = None,
 ) -> None:
-    """Validate datasets before updating application state."""
-    _validate_datasets(grid, update_data, output_data)
+    """Validate inputs before replacing application state."""
+    scenario_count = _validate_datasets(grid, update_data, output_data)
+
+    if timestamps is not None and scenario_count is not None and len(timestamps) != scenario_count:
+        raise ValueError("Timestamp count must match the dataset scenario count")
 
     _state.grid = grid
     _state.update_data = update_data
     _state.output_data = output_data
+    _state.timestamps = timestamps
 
 
 def get_grid() -> Grid:
@@ -153,3 +169,8 @@ def get_update_data() -> dict[ComponentType, DenseBatchArray] | None:
 def get_output_data() -> dict[ComponentType, DenseBatchArray] | None:
     """Get the shared output data."""
     return _state.output_data
+
+
+def get_timestamps() -> tuple[str, ...] | None:
+    """Return the supplied timestamps, if available."""
+    return _state.timestamps

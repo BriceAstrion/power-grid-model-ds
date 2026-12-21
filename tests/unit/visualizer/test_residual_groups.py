@@ -2,9 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Regression checks for optional overlays in the retained graph workspace."""
+"""Optional residual overlays in the integrated retained workspace."""
 
-from copy import deepcopy
 from types import SimpleNamespace
 
 import numpy as np
@@ -13,127 +12,148 @@ from dash import dcc
 from power_grid_model import ComponentType as C, MeasuredTerminalType as Terminal, initialize_array
 
 from power_grid_model_ds._core.visualizer.callbacks import element_selection as es
-from power_grid_model_ds._core.visualizer.callbacks.element_selection import render_retained_uncertainty_diagnostics
-from power_grid_model_ds._core.visualizer.residual_groups import (
-    QUANTITIES,
-    eligible_groups,
-    group_options,
-    measurement_node,
-    toggle_quantity,
+from power_grid_model_ds._core.visualizer.comparison_plot import (
+    ComparisonPlotOptions,
+    create_measurement_comparison_figure,
 )
+from power_grid_model_ds._core.visualizer.measurement_comparison import MeasurementComparison
+from power_grid_model_ds._core.visualizer.residual_groups import QUANTITIES, toggle_quantity
 
 
-def entry(node, sensor, quantity="u_measured"):
-    group = "sym_voltage_sensor" if quantity == "u_measured" else "sym_power_sensor"
+def sensor(number, column="u_measured"):
     return {
-        "key": f"{group}|{sensor}|{quantity}",
-        "comparison": {"layout": {"meta": {"scenario_indices": [0, 1, 2]}}},
-        "diagnostic": {
-            "layout": {"meta": {"node_id": node, "retention_sensor_id": sensor, "retention_attribute": quantity}},
-            "data": [{"x": [0, 1, 2], "y": [0.5, None, 1.3], "connectgaps": False, "customdata": [[1], [2], [3]]}],
-        },
+        "id": number,
+        "column": column,
+        "group": "sym_voltage_sensor" if column == "u_measured" else "sym_power_sensor",
     }
 
 
-@pytest.mark.parametrize("quantity", ["u_measured", "p_measured", "q_measured"])
-def test_opt_in_and_restore(quantity):
-    entries = [entry(11, 101, quantity), entry(12, 102, quantity)]
-    before = deepcopy(entries)
-    _, separate = render_retained_uncertainty_diagnostics(entries)
-    assert len(separate) == 2
-    assert all(isinstance(card.children[-1], dcc.Graph) for card in separate)
-    _, combined = render_retained_uncertainty_diagnostics(entries, [quantity])
-    assert len(combined) == 3
-    assert all(isinstance(card.children[1], dcc.Graph) for card in combined[1:])
-    first, second = combined[0].children[0].figure["data"]
-    assert first["name"] == "Node 11 · Sensor 101"
-    assert second["name"] == "Node 12 · Sensor 102"
-    assert first["line"]["dash"] != second["line"]["dash"]
-    assert first["line"]["color"] != second["line"]["color"]
-    assert first["y"] == [0.5, None, 1.3]
-    assert first["connectgaps"] is False
-    assert first["customdata"] == [[1], [2], [3]]
-    assert entries == before
-    _, restored = render_retained_uncertainty_diagnostics(entries, [])
-    assert restored[0].children[-1].figure == before[0]["diagnostic"]
-
-
-def test_quantity_and_node_boundaries():
-    rows = [
-        entry(1, 1),
-        entry(1, 2),
-        entry(2, 3, "p_measured"),
-        entry(3, 4, "q_measured"),
-        entry(4, 5, "u_angle_measured"),
-    ]
-    assert group_options(rows, ["u_measured"]) == ([], [])
-    rows.append(entry(3, 6, "p_measured"))
-    assert list(eligible_groups(rows)) == ["p_measured"]
-    rows[-1]["comparison"]["layout"]["meta"]["scenario_indices"] = [1, 2, 3]
-    assert eligible_groups(rows) == {}
-
-
-def test_removing_diagnostic_or_clearing_drops_only_ineligible_choices():
-    rows = [entry(1, 1), entry(2, 2), entry(1, 3, "q_measured"), entry(2, 4, "q_measured")]
-    rows[0]["diagnostic"] = None
-    assert group_options(rows, ["u_measured", "q_measured"])[1] == ["q_measured"]
-    assert group_options([], ["q_measured"]) == ([], [])
-
-
-def test_isolated_points_and_unavailable_scenarios():
-    rows = [entry(1, 1), entry(2, 2)]
-    graph = rows[1]["diagnostic"]
-    graph["data"].append({"mode": "markers", "x": [2], "y": [1.3]})
-    graph["layout"].update(
-        shapes=[{"y0": 1, "y1": 1}],
-        annotations=[
-            {"yref": "paper", "text": "Unavailable scenarios (1): 1"},
-            {"yref": "y", "text": "1 sigma reference"},
-        ],
-    )
-    _, cards = render_retained_uncertainty_diagnostics(rows, ["u_measured"])
-    plot, warnings = cards[0].children
-    assert len(plot.figure["layout"]["shapes"]) == 1
-    assert len(plot.figure["layout"]["annotations"]) == 1
-    assert "Node 2" in warnings.children[0].children
-    _, line, marker = plot.figure["data"]
-    assert line["legendgroup"] == marker["legendgroup"]
-    assert marker["showlegend"] is False
-
-
-def test_source_id_is_resolved_to_node():
+@pytest.fixture
+def workspace(monkeypatch):
     grid = SimpleNamespace(
-        sym_power_sensor=SimpleNamespace(id=np.array([101]), measured_object=[20], measured_terminal_type=[2]),
-        source=SimpleNamespace(id=np.array([30, 20]), node=[5, 6]),
+        sym_voltage_sensor=SimpleNamespace(id=np.array([101, 102, 103]), measured_object=[1, 2, 1]),
+        sym_power_sensor=SimpleNamespace(
+            id=np.array([201, 202]), measured_object=[4, 7], measured_terminal_type=[2, 2]
+        ),
+        source=SimpleNamespace(id=np.array([7, 4]), node=[2, 1]),
     )
-    assert measurement_node(grid, "sym_power_sensor", 101) == 6
-    assert measurement_node(grid, "sym_power_sensor", 999) is None
+    monkeypatch.setattr(es, "get_grid", lambda: grid)
+    axes = {}
 
-
-def _flow_cards(ids, field):
-    entries = []
-    group = "sym_current_sensor" if field.startswith("i") else "sym_power_sensor"
-    for sid in ids:
-        cell = dict(group=group, id=int(sid), column=field)
-        figure = es._get_power_comparison_figure(int(sid), field).to_plotly_json()
-        diagnostic, style = es.update_uncertainty_diagnostic_graph(figure, {"display": "block"}, cell)
-        assert style["display"] == "block"
-        entries.append(dict(key=str(sid), comparison=figure, diagnostic=diagnostic.to_plotly_json()))
-    return render_retained_uncertainty_diagnostics(entries, [field])[1]
-
-
-def test_two_sensor_pair_and_selected_subset():
-    rows = [entry(i, i + 100) for i in (1, 2, 3)]
-    choices = {q: [] for q in QUANTITIES}
-    choices["u_measured"] = [rows[0]["key"], rows[2]["key"]]
-    for size in (2, 3):
-        _, cards, *controls = render_retained_uncertainty_diagnostics(
-            rows[:size], ["u_measured"], list(choices.values())
+    def plot(selection, multiplier):
+        sid = selection["id"]
+        comparison = MeasurementComparison(
+            scenario_indices=np.array(axes.get(sid, [10, 20, 30])),
+            measured=np.array([230.0, 230.0, 230.0]),
+            estimated=np.array([231.0, np.nan, 233.0]),
+            sigma=np.array([2.0, 2.0, 2.0]),
         )
-        lines = cards[0].children[0].figure["data"]
-        assert [line["name"] for line in lines] == ["Node 1 · Sensor 101", f"Node {size} · Sensor {size + 100}"]
-        assert controls[2 + 3 * len(QUANTITIES) + 2] is (size == 2)
-    assert isinstance(cards[2].children[-1], dcc.Graph)
+        options = ComparisonPlotOptions("Measurement", "Voltage", "V", sid, selection["group"], selection["column"])
+        return create_measurement_comparison_figure(comparison, options, multiplier), {"display": "block"}, {}
+
+    monkeypatch.setattr(es, "cell_selection_graph", plot)
+    return axes
+
+
+@pytest.mark.parametrize(("quantity", "start"), [("u_measured", 101), ("p_measured", 201), ("q_measured", 201)])
+@pytest.mark.usefixtures("workspace")
+def test_combine_and_restore(quantity, start):
+    selections = [sensor(start, quantity), sensor(start + 1, quantity)]
+    separate, options, active = es.render_retained_workspace(selections, [], [], 2)
+    assert len(separate) == 2
+    assert options[0]["value"] == quantity
+    assert not active
+    cards, _, active = es.render_retained_workspace(selections, [], [quantity], 2)
+    assert active == [quantity]
+    assert len(cards) == 3
+    plot = cards[0].children[0].figure
+    assert plot["layout"]["legend"] == {
+        "orientation": "v",
+        "x": 1.01,
+        "xanchor": "left",
+        "y": 1,
+        "yanchor": "top",
+        "font": {"size": 12},
+        "tracegroupgap": 0,
+    }
+    lines = [line for line in plot["data"] if line["showlegend"]]
+    assert [line["name"] for line in lines] == [f"Node 1 · Sensor {start}", f"Node 2 · Sensor {start + 1}"]
+    assert lines[0]["line"]["dash"] != lines[1]["line"]["dash"]
+    assert lines[0]["line"]["color"] != lines[1]["line"]["color"]
+    assert len(plot["layout"]["shapes"]) == 1
+    assert len(cards[0].children[1].children) == 2
+    for i, card in enumerate(cards[1:]):
+        original = separate[i].children[3].children[-1].figure.to_plotly_json()["data"][0]
+        for field in ("x", "y", "customdata", "connectgaps"):
+            assert lines[i][field] == original[field]
+        assert len(card.children[2].figure.data) == 4
+        assert len(card.children[3].children) == 1
+    restored, _, _ = es.render_retained_workspace(selections, [], [], 2)
+    assert all(isinstance(card.children[3].children[-1], dcc.Graph) for card in restored)
+
+
+def test_same_node_or_mismatched_axes_stay_separate(workspace):
+    assert es.render_retained_workspace([sensor(101), sensor(103)], [], ["u_measured"], 2)[1:] == ([], [])
+    workspace[102] = [11, 21, 31]
+    assert es.render_retained_workspace([sensor(101), sensor(102)], [], ["u_measured"], 2)[1:] == ([], [])
+
+
+@pytest.mark.usefixtures("workspace")
+def test_quantities_remain_independent():
+    selections = [sensor(i, q) for q in ["p_measured", "q_measured"] for i in [201, 202]]
+    cards, options, active = es.render_retained_workspace(selections, [], ["p_measured"], 2)
+    assert len(options) == 2
+    assert active == ["p_measured"]
+    assert len(cards) == 5
+    assert len(cards[-1].children[3].children) == 2
+    assert es.render_retained_workspace(selections[1:3], [], active, 2)[1:] == ([], [])
+
+
+@pytest.mark.usefixtures("workspace")
+def test_remove_residual_preserves_measurements_and_clear_resets():
+    selections = [sensor(101), sensor(102)]
+    cards, options, active = es.render_retained_workspace(
+        selections, ["sym_voltage_sensor|101|u_measured"], ["u_measured"], 2
+    )
+    assert len(cards) == 2
+    assert all(isinstance(card.children[2], dcc.Graph) for card in cards)
+    assert not options
+    assert not active
+    assert es.render_retained_workspace([], [], ["u_measured"], 2) == ([], [], [])
+
+
+@pytest.mark.usefixtures("workspace")
+def test_three_voltage_residuals():
+    grid = es.get_grid()
+    grid.sym_voltage_sensor.measured_object = [1, 2, 3]
+    selections = [sensor(sid) for sid in (101, 102, 103)]
+    cards, options, active = es.render_retained_workspace(selections, [], ["u_measured"], 2)
+    assert active == ["u_measured"]
+    assert options[0]["label"].endswith("(3)")
+    lines = [line for line in cards[0].children[0].figure["data"] if line["showlegend"]]
+    assert len(cards) == 4
+    assert len({line["name"] for line in lines}) == 3
+    assert len({line["line"]["dash"] for line in lines}) == 3
+
+
+@pytest.mark.usefixtures("workspace")
+def test_subset_keeps_other_residuals():
+    es.get_grid().sym_voltage_sensor.measured_object = [1, 2, 3]
+    selections = [sensor(sid) for sid in (101, 102, 103)]
+    picks = {q: [] for q in QUANTITIES}
+    picks["u_measured"] = ["sym_voltage_sensor|101|u_measured", "sym_voltage_sensor|103|u_measured"]
+
+    def render():
+        return es.update_residual_workspace(selections, [], ["u_measured"], *picks.values(), 3)[0]
+
+    cards = render()
+    lines = [t["name"] for t in cards[0].children[0].figure["data"] if t["showlegend"]]
+    assert lines == ["Node 1 · Sensor 101", "Node 3 · Sensor 103"]
+    assert isinstance(cards[2].children[3].children[-1], dcc.Graph)
+    picks["u_measured"].pop()
+    assert len(render()) == 3
+    picks["u_measured"].clear()
+    assert len(render()) == 4
 
 
 @pytest.mark.parametrize("quantity", ["p", "q"])
@@ -164,7 +184,8 @@ def test_branch_and_load_residuals(monkeypatch, quantity):
     monkeypatch.setattr(es, "get_output_data", lambda: {C.line: line, C.sym_load: load})
     monkeypatch.setattr(es, "get_update_data", lambda: None)
     field = quantity + "_measured"
-    cards = _flow_cards(sensors.id, field)
+    cards, _, active = es.render_retained_workspace([sensor(i, field) for i in sensors.id.tolist()], [], [field], 3)
+    assert active == [field]
     traces = cards[0].children[0].figure["data"]
     assert [t["name"] for t in traces] == ["Node 1 · Sensor 21", "Node 2 · Sensor 22", "Node 3 · Sensor 23"]
     np.testing.assert_allclose([float(t["customdata"][0][0]) for t in traces], [1, 8, 3])
@@ -192,7 +213,10 @@ def test_current_residuals(monkeypatch, quantity):
     monkeypatch.setattr(es, "get_output_data", lambda: {C.sym_current_sensor: output})
     monkeypatch.setattr(es, "get_update_data", lambda: None)
     field = quantity + "_measured"
-    cards = _flow_cards(sensors.id, field)
+    cards, _, active = es.render_retained_workspace(
+        [dict(sensor(i, field), group="sym_current_sensor") for i in [21, 22]], [], [field], 3
+    )
+    assert active == [field]
     traces = cards[0].children[0].figure["data"]
     np.testing.assert_allclose([float(t["customdata"][0][0]) for t in traces], [2, 3])
 
@@ -203,3 +227,25 @@ def test_quantity_buttons_toggle_independently():
     assert both == ["u_measured", "p_measured"]
     assert toggle_quantity(both, "toggle-u_measured") == ["p_measured"]
     assert toggle_quantity(both, "pick-u_measured") == both
+
+
+@pytest.mark.usefixtures("workspace")
+def test_pair_combines_without_filter_after_third_sensor_removed():
+    field = "u_measured"
+    choices = {q: [] for q in QUANTITIES}
+    choices[field] = ["sym_voltage_sensor|101|u_measured", "sym_voltage_sensor|103|u_measured"]
+    cards, _, _, *controls = es.update_residual_workspace([sensor(101), sensor(102)], [], [field], *choices.values(), 3)
+    assert len(cards) == 3
+    offset = list(QUANTITIES).index(field) * 4
+    assert controls[offset + 1] == []
+    assert controls[offset + 2] is True
+
+
+@pytest.mark.parametrize("choice", [[], ["a", "b", "c"], ["c", "a", "b"]])
+def test_full_selection_skips_replot(choice):
+    options = [{"value": key} for key in "abc"]
+    rendered = es.residuals.rendered_picks([options, [], False, ""])
+    assert es.residuals.same_comparison([choice], rendered)
+    assert not es.residuals.same_comparison([["b", "c"]], rendered)
+    partial = es.residuals.rendered_picks([options, ["a", "b"], False, ""])
+    assert not es.residuals.same_comparison([choice], partial)

@@ -17,7 +17,8 @@ from power_grid_model_ds._core.model.dtypes.typing import NDArray3
 
 
 def extend_grid_dynamically(base_grid_class: type[Grid], extra_dataset: BatchDataset) -> type[Grid]:
-    """Add extra attributes to grid component arrays from a dataset."""
+    """Add extra attributes to the grid's component arrays based on the provided dataset,
+    and return a new Grid class with the extended schema."""
     grid_annotations = {}
     for field in fields(base_grid_class):
         grid_attr = field.name
@@ -34,11 +35,12 @@ def extend_grid_dynamically(base_grid_class: type[Grid], extra_dataset: BatchDat
             grid_annotations[grid_attr] = base_class
 
     DynamicGridClass = type("DynamicDynamicGrid", (base_grid_class,), {"__annotations__": grid_annotations})
+
     return dataclass(DynamicGridClass)
 
 
 def _get_class_dict(base_class: type[FancyArray], grid_attr: str, extra_dataset: BatchDataset) -> dict[str, Any]:
-    """Get annotations and defaults for a dynamically created component array."""
+    """Get the class dictionary for the dynamically created array class, including new annotations and defaults."""
     extra_array_dtype = extra_dataset[ComponentType(grid_attr)].dtype
     if not extra_array_dtype.fields:
         raise ValueError(f"Expected a structure numpy array got {extra_array_dtype}")
@@ -47,6 +49,7 @@ def _get_class_dict(base_class: type[FancyArray], grid_attr: str, extra_dataset:
     for attr in extra_array_dtype.fields:
         if attr in base_class.__annotations__:
             continue
+
         dtype = extra_array_dtype.fields[attr][0]
         if dtype.subdtype is not None and dtype.subdtype[1] == (3,):
             extra_array_types[attr] = NDArray3[dtype.subdtype[0]]  # type: ignore
@@ -60,50 +63,71 @@ def _get_class_dict(base_class: type[FancyArray], grid_attr: str, extra_dataset:
 
 
 def dynamic_grid_obj_from_grid(dynamic_grid_class: type[Grid], grid: Grid):
-    """Create an object of dynamic_grid_class from a base grid."""
+    """Create new object of dynamic_grid_class type using data from grid object."""
     dynamic_grid_obj = dynamic_grid_class.empty()
+
     for field in fields(grid.__class__):
         grid_attr = field.name
         array = getattr(grid, grid_attr)
         if not isinstance(array, FancyArray):
             continue
+
         dynamic_grid_array = getattr(dynamic_grid_obj, grid_attr).__class__.empty(array.shape)
         for array_attr in array.columns:
             setattr(dynamic_grid_array, array_attr, getattr(array, array_attr))
         setattr(dynamic_grid_obj, grid_attr, dynamic_grid_array)
+
     return dynamic_grid_obj
+
+
+def _resolve_missing_update_values(
+    match_data: np.ndarray,
+    grid: Grid,
+    comp_type: ComponentType,
+    attr: str,
+    pgm_id: int,
+) -> np.ndarray:
+    """Resolve unspecified update values using the corresponding base-grid value."""
+    empty_value = empty(match_data.dtype.type)
+
+    if isinstance(empty_value, (float, np.floating)) and np.isnan(empty_value):
+        missing_mask = np.isnan(match_data)
+    else:
+        missing_mask = match_data == empty_value
+
+    if not np.any(missing_mask):
+        return match_data
+
+    base_component = getattr(grid, comp_type.value)
+    base_ids = np.asarray(base_component.id)
+    base_indices = np.flatnonzero(base_ids == pgm_id)
+
+    if base_indices.size == 0:
+        return match_data
+
+    if base_indices.size != 1:
+        raise ValueError(f"Expected one base-grid {comp_type.value} with ID {pgm_id}")
+
+    base_value = getattr(base_component, attr)[int(base_indices[0])]
+    return np.where(missing_mask, base_value, match_data)
 
 
 def get_attr_data_from_dataset(
     dataset: BatchDataset, comp_type: ComponentType, attr: str, pgm_id: int, grid: Grid | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Extract one component attribute across scenarios.
+    """Extract matching scenario values, optionally resolving missing updates from the base grid.
 
-    When a matching base-grid component exists, unspecified update values
-    fall back to its attribute value. Otherwise, the available dataset
-    values are returned without substitution.
+    Passing ``grid`` is appropriate for update data, not calculated output data.
+    Scenario indices include only rows containing the requested component ID.
     """
     component_data = dataset[comp_type]
     array_mask = component_data["id"] == pgm_id
     scenario_indices, _ = np.nonzero(array_mask)
     match_data = component_data[attr][array_mask]
 
-    if grid is None:
+    if grid is None or scenario_indices.size == 0:
         return scenario_indices, match_data
 
-    base_component = getattr(grid, comp_type.value)
-    base_matches = np.flatnonzero(np.asarray(base_component.id) == pgm_id)
+    match_data = _resolve_missing_update_values(match_data, grid, comp_type, attr, pgm_id)
 
-    if len(base_matches) == 0:
-        return scenario_indices, match_data
-
-    base_value = np.asarray(getattr(base_component, attr))[base_matches[0]]
-    empty_value = empty(component_data.dtype.fields[attr][0])
-
-    if isinstance(empty_value, float) and np.isnan(empty_value):
-        missing_mask = np.isnan(match_data)
-    else:
-        missing_mask = match_data == empty_value
-
-    filled_match_data = np.where(missing_mask, base_value, match_data)
-    return scenario_indices, filled_match_data
+    return scenario_indices, match_data

@@ -275,3 +275,107 @@ def test_ordinary_quantity_does_not_colour_associated_node():
     element["data"]["associated_ids"]["sym_load"] = [403]
     updated, _ = apply_electrical_colors([element], "sym_load", {403: 20.0})
     assert updated == [element]
+
+
+def test_branch_power_ends_have_independent_signed_values():
+    branch = _line(10)
+    branch["data"]["associated_ids"]["sym_power_sensor"] = [20, 21]
+    branch["data"]["power_terminals"] = {"from": [21], "to": [20]}
+    elements, summary = apply_electrical_colors([branch], "sym_power_sensor", {20: -8.0, 21: 9.0})
+    data = elements[0]["data"]
+    assert data["from_reading"] == {"sensor": 21, "electrical_value": 9.0}
+    assert data["to_reading"] == {"sensor": 20, "electrical_value": -8.0}
+    assert data["from_color"] != data["to_color"]
+    assert summary == {"minimum": -8.0, "maximum": 9.0, "missing_count": 0}
+    changed, summary = apply_electrical_colors(elements, "sym_power_sensor", {21: 0.0})
+    assert changed[0]["data"]["to_color"] == MISSING_COLOR
+    assert summary["missing_count"] == 1
+    assert clear_electrical_colors(changed) == [branch]
+
+
+def test_signed_residual_colours_use_zero_even_when_all_readings_are_negative():
+    nodes = [_node(1), _node(2)]
+    for index, node in enumerate(nodes, start=1):
+        node["data"]["associated_ids"]["sym_voltage_sensor"] = [index]
+    negative, summary = apply_electrical_colors(
+        nodes, "sym_voltage_sensor", {1: -10, 2: -1}, "u_residual", mode="signed"
+    )
+    mixed, _ = apply_electrical_colors(nodes, "sym_voltage_sensor", {1: -1, 2: 10}, "u_residual", mode="signed")
+    assert summary == {"minimum": -10, "maximum": -1, "missing_count": 0}
+    assert negative[1]["data"]["electrical_color"] == mixed[0]["data"]["electrical_color"]
+    assert negative[0]["data"]["electrical_color"] != mixed[1]["data"]["electrical_color"]
+
+
+def test_equal_normalised_residuals_use_the_midpoint():
+    node = _node(1)
+    node["data"]["associated_ids"]["sym_voltage_sensor"] = [12]
+    coloured, summary = apply_electrical_colors([node], "sym_voltage_sensor", {12: 2}, "u_residual_over_sigma")
+    assert summary["minimum"] == 2
+    assert coloured[0]["data"]["electrical_color"] == "#16C685"
+
+
+@pytest.mark.parametrize("quantity", ["p_residual", "q_residual"])
+def test_power_residual_colours_preserve_sign_and_missing_values(quantity):
+    branches = [_line(index) for index in range(6)]
+    for index, branch in enumerate(branches):
+        branch["data"]["associated_ids"]["sym_power_sensor"] = [index]
+        branch["data"]["power_terminals"] = {"from": [index]}
+    results, summary = apply_electrical_colors(
+        branches, "sym_power_sensor", {0: -100, 1: -40, 2: 0, 3: 40, 4: 100}, quantity, mode="signed"
+    )
+    colours = [edge["data"]["from_color"] for edge in results]
+    assert colours[0] == "#910019"
+    assert colours[1] == "#F97E23"
+    assert colours[2] == "#FFFFFF"
+    assert colours[4] == "#005931"
+    assert colours[5] == MISSING_COLOR
+    assert len(set(colours)) == len(branches)
+    assert summary["missing_count"] == 1
+
+
+@pytest.mark.parametrize("quantity", ["p_residual", "q_residual"])
+def test_absolute_scale_preserves_signs_and_maps_equal_magnitudes_together(quantity):
+    edges = [_line(index) for index in range(5)]
+    for index, edge in enumerate(edges):
+        edge["data"]["associated_ids"]["sym_power_sensor"] = [index]
+        edge["data"]["power_terminals"] = {"to": [index]}
+    results, summary = apply_electrical_colors(edges, "sym_power_sensor", {0: -30, 1: 30, 2: 15, 3: 0}, quantity)
+    assert [edge["data"]["to_color"] for edge in results] == ["#DC2626", "#DC2626", "#16C685", "#6A0DAD", MISSING_COLOR]
+    assert results[0]["data"]["to_reading"]["electrical_value"] == -30
+    assert summary == {"minimum": 0, "maximum": 30, "missing_count": 1}
+
+
+def test_absolute_scale_uses_nonzero_minimum():
+    branch = _line(3)
+    branch["data"]["associated_ids"]["sym_power_sensor"] = [15, 14]
+    branch["data"]["power_terminals"] = {"from": [15], "to": [14]}
+    edges, summary = apply_electrical_colors([branch], "sym_power_sensor", {15: -412827, 14: -99977}, "p_residual")
+    assert edges[0]["data"]["from_color"] == "#DC2626"
+    assert edges[0]["data"]["to_color"] == "#6A0DAD"
+    assert summary == {"minimum": 99977, "maximum": 412827, "missing_count": 0}
+
+
+@pytest.mark.parametrize("quantity", ["p_from", "q_to", "p", "q", "p_1", "q_3"])
+def test_absolute_power_extrema_include_interior_readings(quantity):
+    lines = [_line(i) for i in range(3)]
+    result, summary = apply_electrical_colors(lines, "line", {0: -1010, 1: 40, 2: 1000}, quantity)
+    assert summary == {"minimum": 40, "maximum": 1010, "missing_count": 0}
+    assert result[0]["data"]["electrical_value"] == -1010
+    assert result[1]["data"]["electrical_color"] == "#6A0DAD"
+
+
+def test_opposite_equal_power_flows_share_a_colour():
+    result, summary = apply_electrical_colors([_line(1), _line(2)], "line", {1: -1000, 2: 1000}, "p_from")
+    assert summary["minimum"] == summary["maximum"] == 1000
+    assert result[0]["data"]["electrical_color"] == result[1]["data"]["electrical_color"]
+
+
+def test_switching_sensor_types_clears_previous_terminal_classes():
+    branch = _line(8)
+    branch["data"]["associated_ids"].update(sym_power_sensor=[16], asym_power_sensor=[17])
+    branch["data"]["power_terminals"] = {"to": [16], "from": [17]}
+    first, _ = apply_electrical_colors([branch], "sym_power_sensor", {16: -2}, "p_residual")
+    second, _ = apply_electrical_colors(first, "asym_power_sensor", {17: 3}, "p_residual")
+    assert first[0]["classes"] == "branch terminal-to"
+    assert second[0]["classes"] == "branch terminal-from"
+    assert clear_electrical_colors(second) == [branch]

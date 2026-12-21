@@ -5,6 +5,7 @@
 from power_grid_model_ds._core.visualizer.styling_classification import StyleClass
 
 YELLOW = "#facc37"
+OPEN_SWITCH_COLOR = "#ababab"
 CYTO_COLORS = {
     StyleClass.BRANCH.value: YELLOW,
     StyleClass.LINK.value: "#008000",

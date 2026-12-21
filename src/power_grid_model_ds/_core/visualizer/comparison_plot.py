@@ -12,13 +12,15 @@ import plotly.graph_objects as go
 from power_grid_model_ds._core.visualizer.measurement_comparison import (
     MeasurementComparison,
     VoltageComparison,
+    get_measurement_sigma_bounds,
+    get_symmetric_voltage_angle_comparison,
     wrapped_angle_difference,
 )
 
 
 @dataclass(frozen=True)
 class ComparisonPlotOptions:
-    """Presentation settings for a measurement comparison."""
+    """Presentation settings and optional identification for a comparison."""
 
     title: str
     quantity: str
@@ -29,25 +31,36 @@ class ComparisonPlotOptions:
     angular: bool = False
 
 
-def create_measurement_comparison_figure(
+def create_measurement_comparison_figure(  # noqa: PLR0913  # pylint: disable=too-many-arguments
     comparison: VoltageComparison | MeasurementComparison,
-    options: ComparisonPlotOptions,
+    options: ComparisonPlotOptions | None = None,
     sigma_multiplier: float = 3.0,
+    *,
+    title: str | None = None,
+    quantity: str | None = None,
+    unit: str | None = None,
+    estimated_label: str = "Calculated",
 ) -> go.Figure:
-    """Plot measured and calculated values with optional sigma bands."""
+    """Plot measured and calculated series, optionally with measurement-centred sigma bands.
+
+    Supports both the existing keyword-based API and ComparisonPlotOptions.
+    """
     if not np.isfinite(sigma_multiplier) or sigma_multiplier < 0:
         raise ValueError("Sigma multiplier must be finite and non-negative")
 
-    sigma = comparison.sigma
-    has_sigma = sigma is not None and np.any(np.isfinite(sigma))
+    if options is None:
+        if title is None or quantity is None or unit is None:
+            raise TypeError("Provide ComparisonPlotOptions or title, quantity and unit")
+        options = ComparisonPlotOptions(title=title, quantity=quantity, unit=unit)
+    elif title is not None or quantity is not None or unit is not None:
+        raise TypeError("Do not combine ComparisonPlotOptions with title, quantity or unit")
 
+    sigma = comparison.sigma
+    has_sigma = sigma is not None and bool(np.any(np.isfinite(sigma)))
     fig = go.Figure()
 
-    if sigma is not None and has_sigma:
-        finite_sigma = np.where(np.isfinite(sigma), sigma, np.nan)
-        lower = comparison.measured - sigma_multiplier * finite_sigma
-        upper = comparison.measured + sigma_multiplier * finite_sigma
-
+    if has_sigma:
+        lower, upper = get_measurement_sigma_bounds(comparison, sigma_multiplier)
         fig.add_trace(
             go.Scatter(
                 x=comparison.scenario_indices,
@@ -92,7 +105,7 @@ def create_measurement_comparison_figure(
             x=comparison.scenario_indices,
             y=comparison.estimated,
             mode="markers" if options.angular else "lines",
-            name=f"Calculated {options.quantity}",
+            name=f"{estimated_label} {options.quantity}",
             line={"width": 2, "color": "darkorange", "dash": "dash"},
         )
     )
@@ -113,25 +126,38 @@ def create_measurement_comparison_figure(
             "comparison_type": options.comparison_type,
             "sensor_id": options.sensor_id,
         }
-
         if options.measurement_attribute is not None:
             meta["measurement_attribute"] = options.measurement_attribute
-
-        if sigma is not None and has_sigma:
-            # Preserve aligned source data for the uncertainty diagnostic.
-            meta["scenario_indices"] = comparison.scenario_indices.tolist()
-            meta["measured"] = comparison.measured.tolist()
-            meta["estimated"] = comparison.estimated.tolist()
-            meta["sigma"] = sigma.tolist()
-
-        # Preserve the reason the uncertainty diagnostic cannot be shown.
-        # The numerical diagnostic is still calculated only when usable sigma exists.
+        if has_sigma:
+            # Retain scenario-aligned inputs for the uncertainty diagnostic without changing sigma-band calculations.
+            meta["scenario_indices"] = np.asarray(comparison.scenario_indices).tolist()
+            meta["measured"] = np.asarray(comparison.measured).tolist()
+            meta["estimated"] = np.asarray(comparison.estimated).tolist()
+            meta["sigma"] = np.asarray(sigma).tolist()
         if sigma is None:
             meta["uncertainty_diagnostic_status"] = "sigma_missing"
         elif not has_sigma:
             meta["uncertainty_diagnostic_status"] = "sigma_nonfinite"
-
         layout["meta"] = meta
 
     fig.update_layout(**layout)
     return fig
+
+
+def create_angle_figure(grid, updates, output, sensor_id: int) -> go.Figure | None:
+    """Compare voltage angles without using voltage magnitude uncertainty."""
+    comparison = get_symmetric_voltage_angle_comparison(grid, updates, output, sensor_id)
+    if comparison is None:
+        return None
+    return create_measurement_comparison_figure(
+        comparison,
+        ComparisonPlotOptions(
+            title=f"sym_voltage_sensor - voltage angle comparison - id={sensor_id}",
+            quantity="voltage angle",
+            unit="rad",
+            sensor_id=sensor_id,
+            comparison_type="sym_voltage_sensor",
+            measurement_attribute="u_angle_measured",
+            angular=True,
+        ),
+    )

@@ -5,9 +5,11 @@
 """Compare retained residuals without changing the saved measurements."""
 
 from collections import defaultdict
+from typing import Any, NamedTuple
 
 import numpy as np
-from dash import Output, dcc, html
+from dash import Input, Output, clientside_callback, dcc, html, no_update
+from dash.exceptions import PreventUpdate
 
 from power_grid_model_ds._core.visualizer.measurement_comparison import sensor_terminal
 
@@ -41,37 +43,43 @@ def measurement_node(grid, group, sensor_id):
     return int(getattr(rows, node_field)[matches[0]]) if len(matches) == 1 else None
 
 
-def eligible_groups(entries):
-    """Require two distinct nodes on the same scenario axis for each quantity."""
+class Residual(NamedTuple):
+    """A retained series with its physical node and scenario axis."""
+
+    node: int
+    sensor: int
+    axis: list[int]
+    key: str
+    figure: Any
+
+
+def group_residuals(prepared, grid):
+    """Only group visible diagnostics from distinct nodes on identical axes."""
     groups = defaultdict(list)
-    for item in entries or []:
-        diagnostic = item.get("diagnostic")
-        if not isinstance(diagnostic, dict) or not diagnostic.get("data"):
+    for card in prepared:
+        meta = card.figure.layout.meta
+        if not card.key or not isinstance(meta, dict) or not meta.get("scenario_indices"):
             continue
-        meta = diagnostic.get("layout", {}).get("meta") or {}
-        quantity = meta.get("retention_attribute")
-        node = meta.get("node_id")
-        sensor = meta.get("retention_sensor_id")
-        axis = ((item.get("comparison") or {}).get("layout", {}).get("meta") or {}).get("scenario_indices")
-        if (
-            quantity in QUANTITIES
-            and isinstance(node, int)
-            and not isinstance(node, bool)
-            and isinstance(axis, list)
-            and axis
-        ):
-            groups[quantity].append((node, sensor, axis, item))
+        graph = next((c for c in card.diagnostic if isinstance(c, dcc.Graph)), None)
+        if graph is None:
+            continue
+        selection = card.selection
+        try:
+            node = measurement_node(grid, selection["group"], selection["id"])
+        except (AttributeError, NotImplementedError):
+            continue
+        if node is not None:
+            groups[selection["column"]].append(
+                Residual(node, selection["id"], meta["scenario_indices"], card.key, graph.figure)
+            )
     return {
-        q: rows for q, rows in groups.items() if len({r[0] for r in rows}) > 1 and all(r[2] == rows[0][2] for r in rows)
+        q: rows
+        for q, rows in groups.items()
+        if len({r.node for r in rows}) > 1 and all(r.axis == rows[0].axis for r in rows)
     }
 
 
-def group_options(entries, selected):
-    """Offer only groups with compatible retained measurements."""
-    return available_options(eligible_groups(entries), selected)
-
-
-def available_options(groups, selected):
+def group_options(groups, selected):
     """Forget a choice when its group is removed."""
     return [{"label": f"{QUANTITIES[q]} ({len(rows)})", "value": q} for q, rows in groups.items()], [
         q for q in selected or [] if q in groups
@@ -83,6 +91,7 @@ def residual_toolbar():
     return html.Div(
         [
             dcc.Store(id="combined-quantities", data=[]),
+            dcc.Store(id="rendered-residual-picks"),
             html.Strong("Combine residuals"),
             *[
                 html.Button(id=f"toggle-{q}", type="button", hidden=True, **{"aria-pressed": "false"})
@@ -151,7 +160,7 @@ def residual_picker(quantity):
                 multi=True,
                 options=[],
                 value=[],
-                placeholder="All sensors · select a subset",
+                placeholder="All sensors selected",
             ),
             html.Small(id=f"hint-{quantity}", role="status"),
         ],
@@ -161,12 +170,41 @@ def residual_picker(quantity):
     )
 
 
-def prepare_overlays(entries, selected, choices):
-    """Prepare plots and picker state from the same retained snapshots."""
-    groups = eligible_groups(entries)
-    options, active = available_options(groups, selected)
-    cards, combined, controls = select_residuals(groups, active, choices or [None] * len(QUANTITIES))
-    return cards, combined, options, active, controls
+def update_comparison(render, context, retained, hidden, args):
+    """Skip equivalent filters and avoid writing browser choices back during selection."""
+    choices = args[len(QUANTITIES) : -3]
+    picker_only = bool(context.triggered_prop_ids) and all(
+        prop.startswith("pick-") for prop in context.triggered_prop_ids
+    )
+    if picker_only and same_comparison(choices, args[-2]):
+        raise PreventUpdate
+    selected = toggle_quantity(args[-3], context.triggered_id)
+    cards, options, active, *controls = render(retained, hidden, selected, *choices, args[-1])
+    rendered = rendered_picks(controls)
+    toolbar = toolbar_state(options, active)
+    if picker_only:
+        # Keep the open menu and its latest checkboxes under browser control.
+        toolbar = [no_update] * len(toolbar)
+        hints = controls[3::4]
+        controls = [no_update] * len(controls)
+        controls[3::4] = hints
+    return cards, *toolbar, *controls, rendered
+
+
+def rendered_picks(controls):
+    """Record the eligible and plotted keys per picker in this browser session."""
+    result = []
+    for options, values in zip(controls[::4], controls[1::4], strict=True):
+        keys = [option["value"] for option in options]
+        result.append([keys, values or keys])
+    return result
+
+
+def same_comparison(choices, rendered):
+    """An empty filter and an explicit full selection plot identical series."""
+    return bool(rendered) and all(
+        set(choice or keys) == set(plotted) for choice, (keys, plotted) in zip(choices, rendered, strict=True)
+    )
 
 
 def select_residuals(groups, active, choices):
@@ -176,17 +214,22 @@ def select_residuals(groups, active, choices):
     combined = set()
     for quantity, requested in zip(QUANTITIES, choices, strict=True):
         rows = groups.get(quantity, []) if quantity in active else []
-        options = [{"label": f"Node {row[0]} · Sensor {row[1]}", "value": row[3]["key"]} for row in rows]
+        options = [{"label": f"Node {row.node} · Sensor {row.sensor}", "value": row.key} for row in rows]
         selected_keys = set(requested or []) if len(rows) > _PAIR_SIZE else set()
-        chosen = [row for row in rows if row[3]["key"] in selected_keys]
+        chosen = [row for row in rows if row.key in selected_keys]
         subset = chosen or rows
-        hint = f"Comparing {len(subset)} of {len(rows)}." + (" Clear the selection to include all." if chosen else "")
-        if len({row[0] for row in subset}) > 1:
+        if rows and len(subset) == len(rows):
+            hint = f"Comparing all {len(rows)} sensors."
+        else:
+            hint = f"Comparing {len(subset)} of {len(rows)} sensors."
+            if chosen:
+                hint += " Clear the selection to include all."
+        if len({row.node for row in subset}) > 1:
             overlays.append(combined_card(quantity, subset))
-            combined.update(row[3]["key"] for row in subset)
+            combined.update(row.key for row in subset)
         elif rows:
             hint = "Select sensors on at least two different nodes. Residuals are shown separately."
-        controls.extend([options, [row[3]["key"] for row in chosen], len(rows) <= _PAIR_SIZE, hint])
+        controls.extend([options, [row.key for row in chosen], len(rows) <= _PAIR_SIZE, hint])
     return overlays, combined, controls
 
 
@@ -194,29 +237,37 @@ def combined_card(quantity, rows):
     """Reuse the original traces, including gap markers and hover values."""
     traces = []
     warnings = []
-    layout = dict(rows[0][3]["diagnostic"]["layout"])
+    layout = rows[0].figure.layout.to_plotly_json()
     layout.pop("meta", None)
     layout.pop("annotations", None)
-    for index, (node, sensor, _, item) in enumerate(rows):
-        label = f"Node {node} · Sensor {sensor}"
+    for index, row in enumerate(rows):
+        label = f"Node {row.node} · Sensor {row.sensor}"
         color = _COLORS[index % len(_COLORS)]
-        diagnostic = item["diagnostic"]
+        diagnostic = row.figure.to_plotly_json()
         warnings.extend(
             html.Li(f"{label} — {a['text']}")
             for a in diagnostic["layout"].get("annotations", [])
             if a.get("yref") == "paper"
         )
-        traces.extend(_series(diagnostic, item["key"], label, index, color))
-    reference = next((r[3]["diagnostic"]["layout"] for r in rows if r[3]["diagnostic"]["layout"].get("shapes")), {})
+        traces.extend(_series(diagnostic, row.key, label, index, color))
+    reference = next((r.figure.layout.to_plotly_json() for r in rows if r.figure.layout.shapes), {})
     layout["shapes"] = reference.get("shapes", [])
     layout["annotations"] = [a for a in reference.get("annotations", []) if a.get("yref") != "paper"]
     layout.update(
         title={"text": f"{QUANTITIES[quantity]} · Normalized residuals", "font": {"size": 16}},
         showlegend=True,
         font={"size": 14},
-        legend={"orientation": "h", "y": -0.22},
+        legend={
+            "orientation": "v",
+            "x": 1.01,
+            "xanchor": "left",
+            "y": 1,
+            "yanchor": "top",
+            "font": {"size": 12},
+            "tracegroupgap": 0,
+        },
         hovermode="x unified",
-        margin={"t": 65, "l": 65, "r": 25, "b": 95},
+        margin={"t": 65, "l": 65, "r": 25, "b": 60},
         height=460,
     )
     return html.Div(
@@ -233,3 +284,55 @@ def _series(diagnostic, key, label, index, color):
         trace["marker"] = {**source.get("marker", {}), "color": color}
         trace["hovertemplate"] = f"<b>{label}</b><br>" + source.get("hovertemplate", "")
         yield trace
+
+
+def residual_picker_class(options, selected):
+    """Summarise complete selections without changing selected values."""
+    available = {option["value"] for option in options or []}
+    chosen = set(selected or [])
+
+    if available and chosen == available:
+        return "residual-picker residual-picker-all-selected"
+
+    return "residual-picker"
+
+
+def update_residual_picker_summary(*values):
+    """Update each sensor selector independently."""
+    count = len(QUANTITIES)
+    options = values[:count]
+    selections = values[count:]
+
+    return [residual_picker_class(available, selected) for available, selected in zip(options, selections, strict=True)]
+
+
+# Keep dropdown presentation independent of server-side graph updates.
+clientside_callback(
+    """
+    function (...values) {
+        const count = values.length / 2;
+        const options = values.slice(0, count);
+        const selections = values.slice(count);
+
+        return options.map((items, index) => {
+            const available = new Set(
+                (items || []).map(item => item.value)
+            );
+
+            const chosen = new Set(selections[index] || []);
+
+            const allSelected =
+                available.size > 0 &&
+                chosen.size === available.size &&
+                [...available].every(value => chosen.has(value));
+
+            return allSelected
+                ? "residual-picker residual-picker-all-selected"
+                : "residual-picker";
+        });
+    }
+    """,
+    [Output(f"filter-{q}", "className") for q in QUANTITIES],
+    [Input(f"pick-{q}", "options") for q in QUANTITIES],
+    [Input(f"pick-{q}", "value") for q in QUANTITIES],
+)

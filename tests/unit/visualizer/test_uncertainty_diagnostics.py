@@ -89,7 +89,9 @@ def test_rejects_negative_sigma():
 
 def test_supports_voltage_comparison():
     comparison = VoltageComparison(
-        scenario_indices=np.array([0, 1]),
+        sensor_id=1,
+        node_id=10,
+        scenarios=np.array([0, 1]),
         measured=np.array([230.0, 235.0]),
         estimated=np.array([229.0, 231.0]),
         sigma=np.array([2.0, 2.0]),
