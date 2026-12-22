@@ -72,6 +72,8 @@ The concerning license files can be found in the [LICENSES](https://github.com/P
 
 ## Contributing
 
+See the [maintainer guide](MAINTAINING.md) to locate a feature, trace its data and run the relevant tests.
+
 Please read [CODE_OF_CONDUCT](https://github.com/PowerGridModel/.github/blob/main/CODE_OF_CONDUCT.md) and [CONTRIBUTING](https://github.com/PowerGridModel/.github/blob/main/CONTRIBUTING.md) for details on the process 
 for submitting pull requests to us.
 

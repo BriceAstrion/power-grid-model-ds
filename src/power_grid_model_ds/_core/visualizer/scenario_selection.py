@@ -16,7 +16,7 @@ from power_grid_model.utils import get_dataset_batch_size, get_dataset_scenario
 BatchData = BatchDataset
 
 
-def _parse_timestamps(timestamps: Sequence[str]) -> tuple[str, ...]:
+def parse_timestamps(timestamps: Sequence[str]) -> tuple[str, ...]:
     """Validate timestamp syntax, timezone information, and uniqueness."""
     if isinstance(timestamps, (str, bytes)):
         raise ValueError("timestamps must be a sequence of timestamp strings")
@@ -42,11 +42,19 @@ def _parse_timestamps(timestamps: Sequence[str]) -> tuple[str, ...]:
     return values
 
 
-def _validate_timestamp_count(values: tuple[str, ...], scenario_count: int) -> tuple[str, ...]:
-    """Verify that timestamps match the number of scenarios."""
+def validate_timestamp_count(values: tuple[str, ...], scenario_count: int) -> tuple[str, ...]:
+    """Check the number of validated timestamps against the batch length."""
     if len(values) != scenario_count:
         raise ValueError(f"Expected {scenario_count} timestamps, received {len(values)}")
     return values
+
+
+def component_position(ids: np.ndarray, component_id: int, scenario_index: int) -> int | None:
+    """Locate a unique component within one scenario, independent of row order."""
+    matches = np.flatnonzero(ids == component_id)
+    if matches.size > 1:
+        raise ValueError(f"Duplicate component ID {component_id} in scenario {scenario_index}")
+    return int(matches[0]) if matches.size else None
 
 
 def is_valid_scenario_index(scenario_index: object, count: int | None) -> bool:
@@ -76,22 +84,16 @@ def get_scenario_count(*datasets: BatchData | None) -> int | None:
     return counts[0]
 
 
-def _get_scenario_count(datasets: tuple[BatchData | None, ...]) -> int:
-    """Require at least one batch dataset and return its common scenario count."""
-    count = get_scenario_count(*datasets)
-    if count is None:
-        raise ValueError("Timestamp selection requires batch data")
-    return count
-
-
 def validate_timestamps(
     timestamps: Sequence[str],
     *datasets: BatchData | None,
 ) -> tuple[str, ...]:
     """Validate timezone-aware timestamps against batch scenario counts."""
-    values = _parse_timestamps(timestamps)
-    scenario_count = _get_scenario_count(datasets)
-    return _validate_timestamp_count(values, scenario_count)
+    values = parse_timestamps(timestamps)
+    count = get_scenario_count(*datasets)
+    if count is None:
+        raise ValueError("Timestamp selection requires batch data")
+    return validate_timestamp_count(values, count)
 
 
 def _scenario_records(
@@ -126,23 +128,14 @@ def get_component_state(
     if isinstance(records, Mapping):
         if "id" not in records:
             raise ValueError("Scenario component data has no id attribute")
-        ids = np.asarray(records["id"])
-        matches = np.flatnonzero(ids == component_id)
-        if matches.size == 0:
-            return None
-        if matches.size > 1:
-            raise ValueError(f"Duplicate component ID {component_id} in scenario {scenario_index}")
-        index = int(matches[0])
-        return {name: np.asarray(values[index]).tolist() for name, values in records.items()}
-
-    if records.dtype.names is None or "id" not in records.dtype.names:
+    elif records.dtype.names is None or "id" not in records.dtype.names:
         raise ValueError("Scenario component data must contain an id field")
-    matches = np.flatnonzero(records["id"] == component_id)
-    if matches.size == 0:
+    index = component_position(np.asarray(records["id"]), component_id, scenario_index)
+    if index is None:
         return None
-    if matches.size > 1:
-        raise ValueError(f"Duplicate component ID {component_id} in scenario {scenario_index}")
-    record = records[int(matches[0])]
+    if isinstance(records, Mapping):
+        return {name: np.asarray(values[index]).tolist() for name, values in records.items()}
+    record = records[index]
     return {name: record[name].tolist() for name in record.dtype.names}
 
 
@@ -160,6 +153,40 @@ def _present_mask(values: np.ndarray) -> np.ndarray:
     if kind == "b":
         return np.ones(values.shape, dtype=bool)
     raise TypeError(f"Unsupported update attribute dtype: {values.dtype}")
+
+
+def _update_field_dtype(
+    records: np.ndarray | Mapping[str, np.ndarray],
+    name: str,
+) -> np.dtype:
+    """Resolve an update field's dtype for structured or columnar records."""
+    if isinstance(records, Mapping):
+        return np.asarray(records[name]).dtype
+
+    fields = records.dtype.fields
+    if fields is None or name not in fields:
+        raise ValueError(f"Update records do not contain attribute {name!r}")
+
+    field_dtype = fields[name][0]
+    return field_dtype.subdtype[0] if field_dtype.subdtype is not None else field_dtype
+
+
+def _merge_component_updates(
+    effective: dict[str, object],
+    update: Mapping[str, object],
+    records: np.ndarray | Mapping[str, np.ndarray],
+) -> None:
+    """Overlay update values that are present in a copied base record."""
+    for name, new_value in update.items():
+        if name == "id" or name not in effective:
+            continue
+
+        field_dtype = _update_field_dtype(records, name)
+        new = np.asarray(new_value, dtype=field_dtype)
+        old = np.asarray(effective[name])
+        if old.shape != new.shape:
+            raise ValueError(f"Shape mismatch for update attribute {name!r}")
+        effective[name] = np.where(_present_mask(new), new, old).tolist()
 
 
 def get_effective_component_state(
@@ -183,27 +210,10 @@ def get_effective_component_state(
     update = get_component_state(update_data, component_type, component_id, scenario_index)
     if update is None:
         return effective
+
     records = _scenario_records(update_data, component_type, scenario_index)
     if records is None:
         raise ValueError("Scenario update records are unavailable")
 
-    for name, new_value in update.items():
-        if name == "id" or name not in effective:
-            continue
-        if isinstance(records, Mapping):
-            field_dtype = np.asarray(records[name]).dtype
-        else:
-            fields = records.dtype.fields
-            if fields is None or name not in fields:
-                raise ValueError(f"Update records do not contain attribute {name!r}")
-
-            field_dtype = fields[name][0]
-            if field_dtype.subdtype is not None:
-                field_dtype = field_dtype.subdtype[0]
-        new = np.asarray(new_value, dtype=field_dtype)
-        old = np.asarray(effective[name])
-        if old.shape != new.shape:
-            raise ValueError(f"Shape mismatch for update attribute {name!r}")
-        mask = _present_mask(new)
-        effective[name] = np.where(mask, new, old).tolist()
+    _merge_component_updates(effective, update, records)
     return effective

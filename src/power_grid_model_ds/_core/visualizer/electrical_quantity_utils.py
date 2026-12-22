@@ -49,6 +49,27 @@ def get_available_node_quantities(output_data: Mapping[ComponentType, DenseBatch
     return supported_quantities.intersection(field_names)
 
 
+def _get_scalar_attributes(array: DenseBatchArray) -> list[str]:
+    """Return scalar floating-point fields from a component output array."""
+    field_names = array.dtype.names
+    field_definitions = array.dtype.fields
+
+    if array.shape[0] == 0 or not field_names or field_definitions is None or "id" not in field_names:
+        return []
+
+    attributes = []
+    for field in field_names:
+        field_info = field_definitions[field]
+        if field in {"id", "energized", "status"} or field_info is None:
+            continue
+
+        field_dtype = field_info[0]
+        if field_dtype.subdtype is None and field_dtype.kind == "f":
+            attributes.append(field)
+
+    return attributes
+
+
 def get_available_scalar_attributes(
     output_data: Mapping[ComponentType, DenseBatchArray] | None,
 ) -> dict[str, list[str]]:
@@ -63,18 +84,7 @@ def get_available_scalar_attributes(
     available: dict[str, list[str]] = {}
 
     for component, array in output_data.items():
-        field_names = array.dtype.names
-        field_definitions = array.dtype.fields
-        if array.shape[0] == 0 or not field_names or field_definitions is None or "id" not in field_names:
-            continue
-        attributes = []
-        for field, field_info in zip(field_names, field_definitions.values(), strict=True):
-            if field in {"id", "energized", "status"} or field_info is None:
-                continue
-
-            field_dtype = field_info[0]
-            if field_dtype.subdtype is None and field_dtype.kind == "f":
-                attributes.append(field)
+        attributes = _get_scalar_attributes(array)
         if attributes:
             available[component.value] = attributes
 

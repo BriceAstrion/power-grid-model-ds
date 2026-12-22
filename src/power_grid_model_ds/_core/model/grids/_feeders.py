@@ -14,36 +14,7 @@ if TYPE_CHECKING:
 
 
 def set_feeder_ids(grid: "Grid"):
-    """Determines all feeder groups in the network and gives them a feeder identifier
-
-    feeder_branch_id := All assets being connected through the same feeding branch(es) on the substation
-    feeder_node_id := All assets connected to the same feeder node (substation)
-
-    Example:
-    Nodes Topology
-    (SUBSTATION) 101 --- 102 --- 103 -|- 104 --- 105 --- 101 (SUBSTATION)
-                         {-}
-                         106
-
-    Branches Topology:
-    (SUBSTATION) *** 201 *** 202 *** 203 *** 601 *** 204 *** (SUBSTATION)
-                         301
-                         ***
-
-         Substation ID | Feeder ID
-    101 | -2147483648  | -2147483648
-    102 | 101          | 201
-    103 | 101          | 201
-    104 | 101          | 204
-    105 | 101          | 204
-    106 | 101          | 201
-    201 | 101          | 201
-    202 | 101          | 201
-    203 | 101          | -2147483648
-    204 | 101          | 204
-    301 | 101          | 201
-    601 | 101          | 204
-    """
+    """Assign feeder identifiers as documented on Grid.set_feeder_ids."""
     _set_is_feeder(grid=grid)
     _reset_feeder_ids(grid)
     feeder_node_ids = grid.node.filter(node_type=NodeType.SUBSTATION_NODE)["id"]

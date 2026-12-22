@@ -159,6 +159,55 @@ def _collect_terminals(element, group, matched_elements, terminals, values):
     return missing_count
 
 
+def _remove_feeder_styling(element: dict[str, Any]) -> None:
+    """Remove the feeder class while preserving other element classes."""
+    if "feeder_color" in element.get("data", {}):
+        element["classes"] = " ".join(c for c in element["classes"].split() if c != FEEDER_CLASS)
+
+
+def _associated_component_ids(data: dict[str, Any], component_group: str) -> list[Any] | None:
+    """Get eligible associated IDs, or indicate that the element does not match."""
+    associated_ids = data.get("associated_ids", {}).get(component_group, [])
+    if component_group in SENSOR_GROUPS:
+        excluded = data.get("selection_only_sensors", [])
+        eligible = [component_id for component_id in associated_ids if component_id not in excluded]
+        return eligible or None
+    return associated_ids if data.get("group") == component_group else None
+
+
+def _prepare_electrical_element(
+    element: dict[str, Any],
+    component_group: str,
+    values: Mapping[int, float],
+    matched_elements: list[tuple[dict[str, Any], float]],
+    terminals: list[tuple[dict[str, Any], str, dict[str, Any]]],
+) -> int:
+    """Apply electrical state to one element and return its missing-result count."""
+    _remove_electrical_styling(element)
+    _remove_feeder_styling(element)
+
+    data = element.get("data", {})
+    if component_group.endswith("power_sensor") and data.get("power_terminals"):
+        return _collect_terminals(element, component_group, matched_elements, terminals, values)
+
+    associated_ids = _associated_component_ids(data, component_group)
+    if associated_ids is None:
+        return 0
+
+    matching_ids = [component_id for component_id in associated_ids if component_id in values]
+    if component_group not in SENSOR_GROUPS and len(matching_ids) > 1:
+        raise ValueError("A visual element maps to multiple electrical values.")
+
+    _enable_electrical_styling(element)
+    if not matching_ids:
+        data["electrical_color"] = MISSING_COLOR
+        return 1
+
+    selected_id = max(matching_ids, key=lambda component_id: (abs(values[component_id]), -component_id))
+    matched_elements.append((data, values[selected_id]))
+    return 0
+
+
 def apply_electrical_colors(
     elements: Sequence[dict[str, Any]],
     component_group: str,
@@ -181,38 +230,7 @@ def apply_electrical_colors(
     terminals: list[tuple[dict[str, Any], str, dict[str, Any]]] = []
 
     for element in updated_elements:
-        _remove_electrical_styling(element)
-        if "feeder_color" in element.get("data", {}):
-            element["classes"] = " ".join(c for c in element["classes"].split() if c != FEEDER_CLASS)
-
-        data = element.get("data", {})
-
-        if component_group.endswith("power_sensor") and data.get("power_terminals"):
-            missing_count += _collect_terminals(element, component_group, matched_elements, terminals, values)
-            continue
-
-        associated_ids = data.get("associated_ids", {}).get(component_group, [])
-        if component_group in SENSOR_GROUPS:
-            associated_ids = [key for key in associated_ids if key not in data.get("selection_only_sensors", [])]
-            if not associated_ids:
-                continue
-        elif data.get("group") != component_group:
-            continue
-
-        matching_ids = [component_id for component_id in associated_ids if component_id in values]
-
-        if component_group not in SENSOR_GROUPS and len(matching_ids) > 1:
-            raise ValueError("A visual element maps to multiple electrical values.")
-
-        _enable_electrical_styling(element)
-
-        if not matching_ids:
-            data["electrical_color"] = MISSING_COLOR
-            missing_count += 1
-            continue
-
-        selected_id = max(matching_ids, key=lambda component_id: (abs(values[component_id]), -component_id))
-        matched_elements.append((data, values[selected_id]))
+        missing_count += _prepare_electrical_element(element, component_group, values, matched_elements, terminals)
 
     bounds = _colour_range(matched_elements, quantity, mode)
     _set_terminal_colors(terminals)

@@ -42,7 +42,7 @@ class TestGetItem:
     def test_getitem_array_multiple_columns(self, fancy_test_array: FancyTestArray):
         columns = ["id", "test_int", "test_float"]
         assert fancy_test_array.data[columns].tolist() == fancy_test_array[columns].tolist()
-        assert_array_equal(fancy_test_array[columns].dtype.names, ("id", "test_int", "test_float"))
+        assert fancy_test_array[columns].dtype.names == tuple(columns)
 
     def test_getitem_unique_multiple_columns(self, fancy_test_array: FancyTestArray):
         columns = ["id", "test_int", "test_float"]

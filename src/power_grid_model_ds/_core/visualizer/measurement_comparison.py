@@ -8,15 +8,22 @@ from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
-from power_grid_model import ComponentType, MeasuredTerminalType
+from power_grid_model import ComponentType
 from power_grid_model.data_types import BatchDataset
 
 from power_grid_model_ds._core.model.grids.base import Grid
+from power_grid_model_ds._core.visualizer import sensor_targets
 from power_grid_model_ds._core.visualizer.grid_utils import get_attr_data_from_dataset
 from power_grid_model_ds.arrays import SymVoltageSensorArray
 
+# Keep the historical entry points for callers of this module.
+flow_sensor_target = sensor_targets.flow_sensor_target
+get_associated_sensor_data = sensor_targets.get_associated_sensor_data
+sensor_terminal = sensor_targets.sensor_terminal
+
 DENSE_BATCH_NDIM = 2
 PHASED_MEASUREMENT_NDIM = 2
+SIGMA_VALUES_MUST_BE_NON_NEGATIVE = "Sigma values must be non-negative"
 
 
 @dataclass(frozen=True)
@@ -279,24 +286,6 @@ def _get_estimated_series(
     return estimated
 
 
-def sensor_terminal(grid, sensors, index, field):
-    """Resolve the measured object before selecting a branch side or appliance."""
-    terminal = int(sensors.measured_terminal_type[index])
-    try:
-        candidates, attribute = flow_sensor_target(MeasuredTerminalType(terminal), field)
-    except ValueError as exc:
-        raise NotImplementedError(f"Unsupported terminal type {terminal}") from exc
-    if candidates == (ComponentType.source,):
-        return ComponentType.source, attribute
-    target = int(sensors.measured_object[index])
-    matches = [
-        kind for kind in candidates if np.count_nonzero(getattr(getattr(grid, kind.value, None), "id", None) == target)
-    ]
-    if len(matches) != 1:
-        raise NotImplementedError(f"Cannot resolve terminal type {terminal} for object {target}")
-    return matches[0], attribute
-
-
 def _fill_shared_sigma(grid, updates, index, sigma, field):
     """PGM splits apparent-power variance equally when neither component sigma is supplied."""
     sensors = grid.sym_power_sensor
@@ -346,7 +335,7 @@ def get_symmetric_current_comparison(
     indices, energized = get_attr_data_from_dataset(output_data, component, "energized", sensor_id)
     residual[indices[energized != 1]] = np.nan
     if np.any(sigma < 0):
-        raise ValueError("Sigma values must be non-negative")
+        raise ValueError(SIGMA_VALUES_MUST_BE_NON_NEGATIVE)
     return MeasurementComparison(
         np.arange(count), measured, measured - residual, sigma if np.isfinite(sigma).any() else None
     )
@@ -381,7 +370,7 @@ def get_symmetric_power_comparison(
         sigma_attribute=sigma_attribute,
     )
     if np.any(np.isfinite(sigma) & (sigma < 0)):
-        raise ValueError("Sigma values must be non-negative")
+        raise ValueError(SIGMA_VALUES_MUST_BE_NON_NEGATIVE)
 
     if np.isnan(sigma).any():
         _fill_shared_sigma(grid, update_data, index, sigma, measurement_attribute)
@@ -436,11 +425,8 @@ def get_symmetric_voltage_comparison(
     )
 
 
-def get_measurement_sigma_bounds(
-    comparison: MeasurementComparison | VoltageComparison,
-    multiplier: float,
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Calculate measurement-centred uncertainty bounds for aligned series."""
+def _validated_sigma(comparison: MeasurementComparison | VoltageComparison, multiplier: float) -> NDArray[np.float64]:
+    """Validate shared bounds inputs before applying each API's shape rules."""
     if not np.isfinite(multiplier) or multiplier < 0:
         raise ValueError("Sigma multiplier must be finite and non-negative")
 
@@ -448,10 +434,19 @@ def get_measurement_sigma_bounds(
         raise ValueError("Measurement sigma is required to calculate bounds")
 
     if np.any(np.isfinite(comparison.sigma) & (comparison.sigma < 0)):
-        raise ValueError("Sigma values must be non-negative")
+        raise ValueError(SIGMA_VALUES_MUST_BE_NON_NEGATIVE)
 
-    lower = comparison.measured - multiplier * comparison.sigma
-    upper = comparison.measured + multiplier * comparison.sigma
+    return comparison.sigma
+
+
+def get_measurement_sigma_bounds(
+    comparison: MeasurementComparison | VoltageComparison,
+    multiplier: float,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Calculate measurement-centred uncertainty bounds for aligned series."""
+    sigma = _validated_sigma(comparison, multiplier)
+    lower = comparison.measured - multiplier * sigma
+    upper = comparison.measured + multiplier * sigma
     return lower, upper
 
 
@@ -469,109 +464,6 @@ def calculate_sigma_bands(
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Calculate voltage bands using the existing integrated API."""
     return get_voltage_sigma_bounds(comparison, multiplier)
-
-
-# Generic sensor metadata adapted from Nitish Bharambe's cleanup proposal.
-# These mappings describe possible output associations; a mapping alone does
-# not imply that the visualiser can render the corresponding measurement.
-_BRANCH_COMPONENT_TYPES = (
-    ComponentType.line,
-    ComponentType.asym_line,
-    ComponentType.link,
-    ComponentType.generic_branch,
-    ComponentType.transformer,
-)
-
-_FLOW_SENSOR_TERMINAL_COMPONENT_TYPES: dict[MeasuredTerminalType, tuple[ComponentType, ...]] = {
-    MeasuredTerminalType.branch_from: _BRANCH_COMPONENT_TYPES,
-    MeasuredTerminalType.branch_to: _BRANCH_COMPONENT_TYPES,
-    MeasuredTerminalType.branch3_1: (ComponentType.three_winding_transformer,),
-    MeasuredTerminalType.branch3_2: (ComponentType.three_winding_transformer,),
-    MeasuredTerminalType.branch3_3: (ComponentType.three_winding_transformer,),
-    MeasuredTerminalType.source: (ComponentType.source,),
-    MeasuredTerminalType.shunt: (ComponentType.shunt,),
-    MeasuredTerminalType.load: (ComponentType.sym_load, ComponentType.asym_load),
-    MeasuredTerminalType.generator: (ComponentType.sym_gen, ComponentType.asym_gen),
-}
-
-_FLOW_SENSOR_OUTPUT_ATTRIBUTES: dict[str, dict[MeasuredTerminalType, str]] = {
-    measured: {
-        MeasuredTerminalType.branch_from: f"{quantity}_from",
-        MeasuredTerminalType.branch_to: f"{quantity}_to",
-        MeasuredTerminalType.branch3_1: f"{quantity}_1",
-        MeasuredTerminalType.branch3_2: f"{quantity}_2",
-        MeasuredTerminalType.branch3_3: f"{quantity}_3",
-        MeasuredTerminalType.source: quantity,
-        MeasuredTerminalType.shunt: quantity,
-        MeasuredTerminalType.load: quantity,
-        MeasuredTerminalType.generator: quantity,
-    }
-    for measured, quantity in (
-        ("p_measured", "p"),
-        ("q_measured", "q"),
-        ("i_measured", "i"),
-    )
-}
-
-_SIGMA_ATTRIBUTES = {
-    "u_measured": "u_sigma",
-    "p_measured": "p_sigma",
-    "q_measured": "q_sigma",
-    "i_measured": "i_sigma",
-}
-
-
-def flow_sensor_target(terminal: MeasuredTerminalType, measured_attr: str) -> tuple[tuple[ComponentType, ...], str]:
-    """Share the terminal mapping between individual graphs and batch agreement."""
-    candidates = _FLOW_SENSOR_TERMINAL_COMPONENT_TYPES.get(terminal)
-    attributes = _FLOW_SENSOR_OUTPUT_ATTRIBUTES.get(measured_attr)
-    if candidates is None or attributes is None or terminal not in attributes:
-        raise ValueError(f"Unsupported terminal/attribute combination: {terminal}, {measured_attr}")
-    return candidates, attributes[terminal]
-
-
-def get_associated_sensor_data(
-    grid: Grid, sensor_type: ComponentType, sensor_id: int, measured_attr: str
-) -> tuple[ComponentType, str, int]:
-    """Resolve a sensor's measured object to an output component and field.
-
-    This is a lookup only. The output schema and phase dimensionality must be
-    validated separately before constructing a comparison.
-    """
-    if measured_attr not in _SIGMA_ATTRIBUTES:
-        raise ValueError(f"Unsupported measured attribute: {measured_attr}")
-    if sensor_type not in (
-        ComponentType.sym_voltage_sensor,
-        ComponentType.asym_voltage_sensor,
-        ComponentType.sym_power_sensor,
-        ComponentType.asym_power_sensor,
-        ComponentType.sym_current_sensor,
-        ComponentType.asym_current_sensor,
-    ):
-        raise ValueError(f"Unsupported sensor type: {sensor_type}")
-
-    sensor_array = getattr(grid, sensor_type.value)
-    matches = np.flatnonzero(sensor_array.id == sensor_id)
-    if matches.size != 1:
-        raise ValueError(f"Expected exactly one {sensor_type.value} with ID {sensor_id}")
-    sensor_index = int(matches[0])
-    component_id = int(sensor_array.measured_object[sensor_index])
-
-    if sensor_type in (ComponentType.sym_voltage_sensor, ComponentType.asym_voltage_sensor):
-        if measured_attr != "u_measured":
-            raise ValueError("Voltage sensors require 'u_measured'")
-        return ComponentType.node, "u", component_id
-
-    terminal = MeasuredTerminalType(int(sensor_array.measured_terminal_type[sensor_index]))
-    candidates, field = flow_sensor_target(terminal, measured_attr)
-    for candidate in candidates:
-        # Not every grid contains every possible component type.
-        component_array = getattr(grid, candidate.value, None)
-        if component_array is None:
-            continue
-        if np.any(component_array.id == component_id):
-            return candidate, field, component_id
-    raise ValueError(f"Measured component ID {component_id} was not found")
 
 
 def get_sensor_comparison(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -611,14 +503,8 @@ def get_sigma_bounds(
     The existing plotting API remains one-dimensional; this function also
     handles (N, phases) measured arrays with (N,) or (N, phases) sigma.
     """
-    if not np.isfinite(multiplier) or multiplier < 0:
-        raise ValueError("Sigma multiplier must be finite and non-negative")
-    if comparison.sigma is None:
-        raise ValueError("Measurement sigma is required to calculate bounds")
+    sigma = np.asarray(_validated_sigma(comparison, multiplier), dtype=np.float64)
     measured = np.asarray(comparison.measured, dtype=np.float64)
-    sigma = np.asarray(comparison.sigma, dtype=np.float64)
-    if np.any(np.isfinite(sigma) & (sigma < 0)):
-        raise ValueError("Sigma values must be non-negative")
     if measured.ndim == PHASED_MEASUREMENT_NDIM and sigma.ndim == 1:
         if sigma.shape[0] != measured.shape[0]:
             raise ValueError("Sigma and measurement scenario counts differ")

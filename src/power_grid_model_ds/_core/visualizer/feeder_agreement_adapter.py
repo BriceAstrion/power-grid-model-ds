@@ -25,7 +25,7 @@ from power_grid_model_ds._core.visualizer.feeder_agreement import (
     build_agreement_overview,
     make_agreement_record,
 )
-from power_grid_model_ds._core.visualizer.measurement_comparison import flow_sensor_target
+from power_grid_model_ds._core.visualizer.sensor_targets import flow_sensor_target
 
 DENSE_BATCH_NDIM = 2
 

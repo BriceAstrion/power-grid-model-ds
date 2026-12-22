@@ -224,6 +224,29 @@ def same_comparison(choices, rendered):
     )
 
 
+def _residual_picker(quantity, rows, requested, colors):
+    """Build the overlay and controls for one residual quantity."""
+    options = [{"label": f"Node {row.node} · Sensor {row.sensor}", "value": row.key} for row in rows]
+    selected_keys = set(requested or []) if len(rows) > _PAIR_SIZE else set()
+    chosen = [row for row in rows if row.key in selected_keys]
+    subset = chosen or rows
+    if rows and len(subset) == len(rows):
+        hint = f"Comparing all {len(rows)} sensors."
+    else:
+        hint = f"Comparing {len(subset)} of {len(rows)} sensors."
+        if chosen:
+            hint += " Clear the selection to include all."
+    overlays = []
+    combined = set()
+    if len({row.node for row in subset}) > 1:
+        overlays.append(combined_card(quantity, subset, colors))
+        combined.update(row.key for row in subset)
+    elif rows:
+        hint = "Select sensors on at least two different nodes. Residuals are shown separately."
+    controls = [options, [row.key for row in chosen], len(rows) <= _PAIR_SIZE, hint]
+    return overlays, combined, controls
+
+
 def select_residuals(groups, active, choices):
     """Keep unselected diagnostic plots separate, including incomplete selections."""
     controls = []
@@ -232,22 +255,10 @@ def select_residuals(groups, active, choices):
     combined = set()
     for quantity, requested in zip(QUANTITIES, choices, strict=True):
         rows = groups.get(quantity, []) if quantity in active else []
-        options = [{"label": f"Node {row.node} · Sensor {row.sensor}", "value": row.key} for row in rows]
-        selected_keys = set(requested or []) if len(rows) > _PAIR_SIZE else set()
-        chosen = [row for row in rows if row.key in selected_keys]
-        subset = chosen or rows
-        if rows and len(subset) == len(rows):
-            hint = f"Comparing all {len(rows)} sensors."
-        else:
-            hint = f"Comparing {len(subset)} of {len(rows)} sensors."
-            if chosen:
-                hint += " Clear the selection to include all."
-        if len({row.node for row in subset}) > 1:
-            overlays.append(combined_card(quantity, subset, colors))
-            combined.update(row.key for row in subset)
-        elif rows:
-            hint = "Select sensors on at least two different nodes. Residuals are shown separately."
-        controls.extend([options, [row.key for row in chosen], len(rows) <= _PAIR_SIZE, hint])
+        quantity_overlays, quantity_combined, quantity_controls = _residual_picker(quantity, rows, requested, colors)
+        overlays.extend(quantity_overlays)
+        combined.update(quantity_combined)
+        controls.extend(quantity_controls)
     return overlays, combined, controls
 
 

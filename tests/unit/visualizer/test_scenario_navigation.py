@@ -14,15 +14,14 @@ from power_grid_model_ds._core.visualizer.callbacks.scenario_selection import (
     _navigate_from_date,
     _navigate_from_scenario,
     _navigate_from_time,
-    _time_options_for_date,
     _valid_scenario_index,
     synchronize_scenario_navigation,
     validate_scenario_input,
 )
-from power_grid_model_ds._core.visualizer.layout.scenario_selection import (
-    _available_dates,
-    _disabled_dates,
-    _time_options,
+from power_grid_model_ds._core.visualizer.scenario_calendar import (
+    available_dates,
+    disabled_dates,
+    time_options,
 )
 
 CALLBACK_MODULE = "power_grid_model_ds._core.visualizer.callbacks.scenario_selection"
@@ -46,17 +45,16 @@ def _assert_navigation(actual, expected):
 
 
 def test_available_dates():
-    assert _available_dates(TIMESTAMPS) == ["2026-11-05"]
+    assert available_dates(TIMESTAMPS) == ["2026-11-05"]
 
 
 def test_disabled_dates():
-    assert _disabled_dates(["2026-11-05", "2026-11-07"]) == ["2026-11-06"]
+    assert disabled_dates(["2026-11-05", "2026-11-07"]) == ["2026-11-06"]
 
 
 def test_available_times_retain_scenario_indices():
-    assert _time_options(TIMESTAMPS, "2026-11-05") == TIME_OPTIONS
-    assert _time_options_for_date(TIMESTAMPS, "2026-11-05") == TIME_OPTIONS
-    assert _time_options_for_date(TIMESTAMPS, "2026-11-06") == []
+    assert time_options(TIMESTAMPS, "2026-11-05") == TIME_OPTIONS
+    assert time_options(TIMESTAMPS, "2026-11-06") == []
 
 
 def test_distinct_timezone_offsets_remain_distinguishable():
@@ -68,7 +66,7 @@ def test_distinct_timezone_offsets_remain_distinguishable():
         {"label": "02:30:00+02:00", "value": 0},
         {"label": "02:30:00+01:00", "value": 1},
     ]
-    assert _time_options_for_date(timestamps, "2026-10-25") == expected
+    assert time_options(timestamps, "2026-10-25") == expected
 
 
 @pytest.mark.parametrize(

@@ -10,10 +10,10 @@ from power_grid_model_ds._core.visualizer.callbacks.timestamp_selection import (
     update_available_times,
     update_selected_scenario,
 )
-from power_grid_model_ds._core.visualizer.layout.timestamp_selection import (
-    _available_dates,
-    _disabled_dates,
-    _time_options,
+from power_grid_model_ds._core.visualizer.scenario_calendar import (
+    available_dates,
+    disabled_dates,
+    time_options,
 )
 
 TIMESTAMPS = (
@@ -25,14 +25,14 @@ TIMESTAMPS = (
 
 
 def test_available_dates_across_months():
-    assert _available_dates(TIMESTAMPS) == [
+    assert available_dates(TIMESTAMPS) == [
         "2026-10-31",
         "2026-11-05",
     ]
 
 
 def test_missing_dates_are_disabled():
-    assert _disabled_dates(["2026-10-31", "2026-11-05"]) == [
+    assert disabled_dates(["2026-10-31", "2026-11-05"]) == [
         "2026-11-01",
         "2026-11-02",
         "2026-11-03",
@@ -41,7 +41,7 @@ def test_missing_dates_are_disabled():
 
 
 def test_time_options_preserve_scenario_indices():
-    assert _time_options(TIMESTAMPS, "2026-11-05") == [
+    assert time_options(TIMESTAMPS, "2026-11-05") == [
         {"label": "09:00:00+01:00", "value": 1},
         {"label": "09:15:00+01:00", "value": 2},
         {"label": "09:30:00+01:00", "value": 3},
@@ -86,7 +86,7 @@ def test_time_options_keep_distinct_timezone_offsets():
         "2026-10-25T02:30:00+01:00",
     )
 
-    assert _time_options(timestamps, "2026-10-25") == [
+    assert time_options(timestamps, "2026-10-25") == [
         {"label": "02:30:00+02:00", "value": 0},
         {"label": "02:30:00+01:00", "value": 1},
     ]

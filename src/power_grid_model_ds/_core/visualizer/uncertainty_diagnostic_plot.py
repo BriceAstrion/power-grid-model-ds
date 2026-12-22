@@ -29,6 +29,35 @@ def _format_value(value: float) -> str:
     return f"{value:.6g}"
 
 
+def _get_unavailable_scenarios(
+    comparison: VoltageComparison | MeasurementComparison,
+    discrepancy: np.ndarray,
+) -> list[str]:
+    """Describe scenarios for which a normalized residual is unavailable."""
+    finite = np.isfinite(discrepancy)
+    sigma = comparison.sigma
+    unavailable = []
+
+    for i, scenario in enumerate(comparison.scenario_indices):
+        if finite[i]:
+            continue
+
+        if sigma is None or not np.isfinite(sigma[i]):
+            reason = "sigma unavailable"
+        elif not np.isfinite(comparison.measured[i]) or not np.isfinite(comparison.estimated[i]):
+            reason = "measurement or estimate unavailable"
+        elif sigma[i] == 0 and np.isinf(discrepancy[i]):
+            reason = "zero sigma; nonzero difference (infinite ratio)"
+        elif sigma[i] == 0:
+            reason = "zero sigma; zero difference (undefined ratio)"
+        else:
+            reason = "normalized residual unavailable"
+
+        unavailable.append(f"{scenario}: {reason}")
+
+    return unavailable
+
+
 def _add_isolated_points(fig: go.Figure, finite: np.ndarray) -> None:
     """Keep finite values visible when no adjacent line segment exists."""
     previous = np.zeros_like(finite)
@@ -74,24 +103,7 @@ def create_uncertainty_diagnostic_figure(
     display_values = np.where(finite, discrepancy, np.nan)
 
     sigma = comparison.sigma
-    unavailable = []
-
-    for i, scenario in enumerate(comparison.scenario_indices):
-        if finite[i]:
-            continue
-
-        if sigma is None or not np.isfinite(sigma[i]):
-            reason = "sigma unavailable"
-        elif not np.isfinite(comparison.measured[i]) or not np.isfinite(comparison.estimated[i]):
-            reason = "measurement or estimate unavailable"
-        elif sigma[i] == 0 and np.isinf(discrepancy[i]):
-            reason = "zero sigma; nonzero difference (infinite ratio)"
-        elif sigma[i] == 0:
-            reason = "zero sigma; zero difference (undefined ratio)"
-        else:
-            reason = "normalized residual unavailable"
-
-        unavailable.append(f"{scenario}: {reason}")
+    unavailable = _get_unavailable_scenarios(comparison, discrepancy)
 
     fig = go.Figure()
 

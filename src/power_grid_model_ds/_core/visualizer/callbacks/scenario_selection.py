@@ -8,24 +8,13 @@ from typing import TypeGuard
 
 from dash import Input, Output, callback, ctx, no_update
 
+from power_grid_model_ds._core.visualizer.scenario_calendar import time_options
 from power_grid_model_ds._core.visualizer.scenario_selection import get_scenario_count
 from power_grid_model_ds._core.visualizer.server_state import (
     get_output_data,
     get_timestamps,
     get_update_data,
 )
-
-
-def _time_options_for_date(
-    timestamps: tuple[str, ...],
-    selected_date: str,
-) -> list[dict[str, str | int]]:
-    """Return available times with their original scenario indices."""
-    return [
-        {"label": timestamp[11:], "value": index}
-        for index, timestamp in enumerate(timestamps)
-        if timestamp[:10] == selected_date
-    ]
 
 
 def _valid_scenario_index(index: object, count: int) -> TypeGuard[int]:
@@ -43,7 +32,7 @@ def _navigate_from_scenario(
         return (
             no_update,
             selected_date,
-            _time_options_for_date(timestamps, selected_date),
+            time_options(timestamps, selected_date),
             scenario,
         )
 
@@ -62,7 +51,7 @@ def _navigate_from_date(
     return (
         None,
         no_update,
-        _time_options_for_date(timestamps, selected_date),
+        time_options(timestamps, selected_date),
         None,
     )
 

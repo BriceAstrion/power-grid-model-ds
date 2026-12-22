@@ -8,6 +8,7 @@ from typing import Any
 from dash import Input, Output, callback, html
 from power_grid_model import ComponentType
 
+from power_grid_model_ds._core.visualizer.scenario_calendar import time_options
 from power_grid_model_ds._core.visualizer.server_state import (
     get_output_data,
     get_timestamps,
@@ -296,19 +297,8 @@ def update_available_times(
     if timestamps is None or selected_date is None:
         return [], None
 
-    options: list[dict[str, str | int]] = [
-        {
-            "label": timestamp[11:],
-            "value": index,
-        }
-        for index, timestamp in enumerate(timestamps)
-        if timestamp[:10] == selected_date
-    ]
-
-    if not options:
-        return [], None
-
-    return options, next(index for index, timestamp in enumerate(timestamps) if timestamp[:10] == selected_date)
+    options = time_options(timestamps, selected_date)
+    return options, int(options[0]["value"]) if options else None
 
 
 @callback(
