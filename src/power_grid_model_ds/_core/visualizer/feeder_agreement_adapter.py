@@ -6,10 +6,11 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import cast
 
 import numpy as np
 from power_grid_model import ComponentType, MeasuredTerminalType
-from power_grid_model.data_types import BatchDataset
+from power_grid_model.data_types import BatchDataset, DenseBatchArray
 
 from power_grid_model_ds._core.model.constants import EMPTY_ID
 from power_grid_model_ds._core.model.grids.base import Grid
@@ -79,7 +80,7 @@ def _build_sensor_lookup(grid: Grid) -> dict[int, tuple[int, float]]:
 def _get_dense_component(
     dataset: BatchDataset,
     component: ComponentType,
-) -> np.ndarray:
+) -> DenseBatchArray:
     """Validate the supported dense batch representation."""
     data = dataset[component]
 
@@ -89,7 +90,7 @@ def _get_dense_component(
     if data.dtype.names is None or "id" not in data.dtype.names:
         raise NotImplementedError("Measurement agreement requires explicit component IDs.")
 
-    return data
+    return cast(DenseBatchArray, data)
 
 
 def _get_voltage_estimates(
