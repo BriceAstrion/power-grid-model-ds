@@ -54,11 +54,8 @@ _ALLOWED_DATASET_TYPES = {
 }
 
 
-def _validate_dataset(dataset: dict[ComponentType, DenseBatchArray] | None, name: str) -> int | None:
-    """Validate dense PGM arrays and return their scenario count."""
-    if not dataset:
-        return None
-
+def _validate_component_arrays(dataset: dict[ComponentType, DenseBatchArray], name: str) -> None:
+    """Validate the shape and required fields of dense component arrays."""
     for component, data in dataset.items():
         if is_columnar(data):
             raise NotImplementedError(f"{name}: columnar data is not supported for {component}")
@@ -69,6 +66,9 @@ def _validate_dataset(dataset: dict[ComponentType, DenseBatchArray] | None, name
         if data.dtype.names is None or "id" not in data.dtype.names:
             raise NotImplementedError(f"{name}: {component} requires an 'id' field")
 
+
+def _get_dataset_type(dataset: dict[ComponentType, DenseBatchArray], name: str) -> DatasetType:
+    """Resolve and validate the PGM dataset type."""
     try:
         dataset_type = get_dataset_type(dataset)
     except (PowerGridError, ValueError, TypeError) as exc:
@@ -77,6 +77,13 @@ def _validate_dataset(dataset: dict[ComponentType, DenseBatchArray] | None, name
     if dataset_type not in _ALLOWED_DATASET_TYPES[name]:
         raise ValueError(f"{name}: unsupported dataset type {dataset_type}")
 
+    return dataset_type
+
+
+def _validate_component_dtypes(
+    dataset: dict[ComponentType, DenseBatchArray], dataset_type: DatasetType, name: str
+) -> None:
+    """Validate component dtypes against PGM metadata."""
     for component, data in dataset.items():
         try:
             expected_dtype = power_grid_meta_data[dataset_type][component].dtype
@@ -86,10 +93,51 @@ def _validate_dataset(dataset: dict[ComponentType, DenseBatchArray] | None, name
         if data.dtype != expected_dtype:
             raise ValueError(f"{name}: {component} dtype does not match {dataset_type} metadata")
 
+
+def _get_dataset_scenario_count(dataset: dict[ComponentType, DenseBatchArray], name: str) -> int:
+    """Return the dataset scenario count or raise a validation error."""
     try:
         return get_dataset_batch_size(dataset)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{name}: inconsistent or invalid dataset dimensions") from exc
+
+
+def _validate_dataset(dataset: dict[ComponentType, DenseBatchArray] | None, name: str) -> int | None:
+    """Validate dense PGM arrays and return their scenario count."""
+    if not dataset:
+        return None
+
+    _validate_component_arrays(dataset, name)
+    dataset_type = _get_dataset_type(dataset, name)
+    _validate_component_dtypes(dataset, dataset_type, name)
+    return _get_dataset_scenario_count(dataset, name)
+
+
+def _validate_update_component_ids(
+    component: ComponentType,
+    ids: np.ndarray,
+    grid_ids: np.ndarray,
+    scenario_index: int,
+) -> None:
+    """Validate IDs for an update component at one scenario."""
+    if len(np.unique(ids)) != len(ids):
+        raise ValueError(f"{_UPDATE_DATA}: duplicate IDs for {component} at scenario {scenario_index}")
+
+    if not np.all(np.isin(ids, grid_ids)):
+        raise ValueError(
+            f"{_UPDATE_DATA}: IDs must be a subset of grid IDs for {component} at scenario {scenario_index}"
+        )
+
+
+def _validate_output_component_ids(
+    component: ComponentType,
+    ids: np.ndarray,
+    grid_ids: np.ndarray,
+    scenario_index: int,
+) -> None:
+    """Validate IDs for an output component at one scenario."""
+    if len(ids) != len(grid_ids) or not np.array_equal(np.sort(ids), np.sort(grid_ids)):
+        raise ValueError(f"{_OUTPUT_DATA}: IDs must match grid IDs for {component} at scenario {scenario_index}")
 
 
 def _validate_component_ids(grid: Grid, dataset: dict[ComponentType, DenseBatchArray] | None, name: str) -> None:
@@ -97,22 +145,18 @@ def _validate_component_ids(grid: Grid, dataset: dict[ComponentType, DenseBatchA
     if not dataset:
         return
 
+    validators = {
+        _UPDATE_DATA: _validate_update_component_ids,
+        _OUTPUT_DATA: _validate_output_component_ids,
+    }
+    validator = validators[name]
+
     for component, data in dataset.items():
         grid_ids = getattr(grid, component.value).id
         scenario_ids = (data["id"],) if data.ndim == 1 else data["id"]
 
         for scenario_index, ids in enumerate(scenario_ids):
-            if name == _UPDATE_DATA:
-                if len(np.unique(ids)) != len(ids):
-                    raise ValueError(f"{name}: duplicate IDs for {component} at scenario {scenario_index}")
-
-                if not np.all(np.isin(ids, grid_ids)):
-                    raise ValueError(
-                        f"{name}: IDs must be a subset of grid IDs for {component} at scenario {scenario_index}"
-                    )
-
-            elif len(ids) != len(grid_ids) or not np.array_equal(np.sort(ids), np.sort(grid_ids)):
-                raise ValueError(f"{name}: IDs must match grid IDs for {component} at scenario {scenario_index}")
+            validator(component, ids, grid_ids, scenario_index)
 
 
 def _validate_datasets(

@@ -4,46 +4,16 @@
 
 """Optional scenario-index selection and timestamp navigation."""
 
-from datetime import date, timedelta
-
 from dash import dcc, html
 
 from power_grid_model_ds._core.visualizer.layout.timestamp_selection import _network_state_header
+from power_grid_model_ds._core.visualizer.scenario_calendar import available_dates, disabled_dates
 from power_grid_model_ds._core.visualizer.scenario_selection import get_scenario_count
 from power_grid_model_ds._core.visualizer.server_state import (
     get_output_data,
     get_timestamps,
     get_update_data,
 )
-
-
-def _available_dates(timestamps: tuple[str, ...]) -> list[str]:
-    """Return distinct calendar dates in chronological order."""
-    return sorted({timestamp[:10] for timestamp in timestamps})
-
-
-def _disabled_dates(dates: list[str]) -> list[str]:
-    """Disable dates without observations within the available date range."""
-    first = date.fromisoformat(dates[0])
-    last = date.fromisoformat(dates[-1])
-    available = set(dates)
-    return [
-        (first + timedelta(days=offset)).isoformat()
-        for offset in range((last - first).days + 1)
-        if (first + timedelta(days=offset)).isoformat() not in available
-    ]
-
-
-def _time_options(
-    timestamps: tuple[str, ...],
-    selected_date: str,
-) -> list[dict[str, str | int]]:
-    """Map available times to their original scenario indices."""
-    return [
-        {"label": timestamp[11:], "value": index}
-        for index, timestamp in enumerate(timestamps)
-        if timestamp[:10] == selected_date
-    ]
 
 
 def get_scenario_selection_html() -> html.Div:
@@ -83,7 +53,7 @@ def get_scenario_selection_html() -> html.Div:
     controls = [scenario_input]
 
     if has_timestamps:
-        dates = _available_dates(timestamps)
+        dates = available_dates(timestamps)
 
         # Date and available time share the second row.
         controls.extend(
@@ -101,7 +71,7 @@ def get_scenario_selection_html() -> html.Div:
                                 date=None,
                                 min_date_allowed=dates[0],
                                 max_date_allowed=dates[-1],
-                                disabled_days=_disabled_dates(dates),
+                                disabled_days=disabled_dates(dates),
                                 display_format="DD MMM YYYY",
                                 clearable=True,
                                 first_day_of_week=1,

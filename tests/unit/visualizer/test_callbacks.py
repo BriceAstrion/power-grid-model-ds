@@ -24,7 +24,6 @@ from power_grid_model_ds._core.visualizer.callbacks.config import (
 )
 from power_grid_model_ds._core.visualizer.callbacks.element_selection import (
     _attribute_value_button,
-    _matches,
     cell_selection_graph,
     display_selected_elements,
     store_selected_cell,
@@ -353,15 +352,6 @@ def test_attribute_filter_popup_across_groups():
     with patch(_CTX_PATH, ctx):
         result = toggle_attribute_filter([1, 1], popup_ids, [{"display": "block"}, {"display": "none"}])
     assert [style["display"] for style in result] == ["none", "block"]
-
-
-def test_attribute_filter_comparisons():
-    assert _matches(100.0, ">", "90")
-    assert not _matches(100.0, "<", "90")
-    assert _matches(100.0, "=", "100")
-    assert _matches(100.0, "!=", "101")
-    assert _matches([1.0, 2.0, 3.0], "contains", "2.0")
-    assert not _matches([1.0, 2.0, 3.0], ">", "1")
 
 
 def test_attribute_filter_restricts_multiple_components():

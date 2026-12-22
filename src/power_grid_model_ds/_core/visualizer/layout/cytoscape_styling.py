@@ -381,16 +381,22 @@ _GENERATOR_SYMBOL_STYLE = {
         "label": "",
     },
 }
-_GENERATOR_VISUAL_CONNECTION_STYLE = {
-    "selector": f".{GENERATOR_CONNECTION_CLASS}",
-    "style": {
-        "width": BRANCH_WIDTH * 0.5,
-        "curve-style": "straight",
-        "target-arrow-shape": "none",
-        "source-arrow-shape": "none",
-        "opacity": 0,
-    },
-}
+
+
+def _visual_connection_style(connection_class: str) -> dict:
+    return {
+        "selector": f".{connection_class}",
+        "style": {
+            "width": BRANCH_WIDTH * 0.5,
+            "curve-style": "straight",
+            "target-arrow-shape": "none",
+            "source-arrow-shape": "none",
+            "opacity": 0,
+        },
+    }
+
+
+_GENERATOR_VISUAL_CONNECTION_STYLE = _visual_connection_style(GENERATOR_CONNECTION_CLASS)
 
 _LOAD_ORIGINAL_HIDDEN_STYLE = {
     "selector": f".{LOAD_ORIGINAL_HIDDEN_CLASS}",
@@ -409,16 +415,7 @@ _LOAD_SYMBOL_STYLE = {
         "label": "",
     },
 }
-_LOAD_VISUAL_CONNECTION_STYLE = {
-    "selector": f".{LOAD_CONNECTION_CLASS}",
-    "style": {
-        "width": BRANCH_WIDTH * 0.5,
-        "curve-style": "straight",
-        "target-arrow-shape": "none",
-        "source-arrow-shape": "none",
-        "opacity": 0,
-    },
-}
+_LOAD_VISUAL_CONNECTION_STYLE = _visual_connection_style(LOAD_CONNECTION_CLASS)
 
 _ELECTRICAL_NODE_STYLE = {
     "selector": "node.electrical-heatmap[electrical_color]",

@@ -6,13 +6,14 @@
 
 from collections.abc import Mapping, Sequence
 
-import numpy as np
 from power_grid_model import ComponentType
 from power_grid_model.data_types import DenseBatchArray
 
 from power_grid_model_ds._core.visualizer.scenario_selection import (
-    _parse_timestamps,
-    _validate_timestamp_count,
+    component_position,
+    is_valid_scenario_index,
+    parse_timestamps,
+    validate_timestamp_count,
 )
 
 BatchData = Mapping[ComponentType, DenseBatchArray]
@@ -48,9 +49,7 @@ def validate_timestamps(
     *datasets: BatchData | None,
 ) -> tuple[str, ...]:
     """Validate timezone-aware timestamps against batch scenario counts."""
-    values = _parse_timestamps(timestamps)
-    scenario_count = _get_scenario_count(datasets)
-    return _validate_timestamp_count(values, scenario_count)
+    return validate_timestamp_count(parse_timestamps(timestamps), _get_scenario_count(datasets))
 
 
 def get_component_state(
@@ -72,23 +71,13 @@ def get_component_state(
     if array.ndim != BATCH_DIMENSIONS:
         raise ValueError("Component-state inspection requires batch data")
 
-    if (
-        not isinstance(scenario_index, (int, np.integer))
-        or isinstance(scenario_index, (bool, np.bool_))
-        or scenario_index < 0
-        or scenario_index >= array.shape[0]
-    ):
+    if not is_valid_scenario_index(scenario_index, array.shape[0]):
         raise IndexError("Scenario index is outside the available batch range")
 
     scenario = array[scenario_index]
-    matches = np.flatnonzero(scenario["id"] == component_id)
-
-    if matches.size == 0:
+    index = component_position(scenario["id"], component_id, scenario_index)
+    if index is None:
         return None
-
-    if matches.size > 1:
-        raise ValueError(f"Duplicate component ID {component_id} in scenario {scenario_index}")
-
-    record = scenario[int(matches[0])]
+    record = scenario[index]
 
     return {field: record[field].tolist() for field in record.dtype.names or ()}

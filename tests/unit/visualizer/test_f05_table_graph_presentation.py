@@ -9,11 +9,11 @@ from types import SimpleNamespace
 import numpy as np
 import plotly.graph_objects as go
 import pytest
+from power_grid_model import ComponentType
 
-from power_grid_model_ds._core.visualizer.callbacks.element_selection import (
-    _add_attribute_traces,
-    _to_data_table,
-)
+from power_grid_model_ds._core.visualizer.attribute_plot import add_attribute_traces
+from power_grid_model_ds._core.visualizer.callbacks import element_selection
+from power_grid_model_ds._core.visualizer.layout.attribute_table import attribute_table
 
 
 def test_output_columns_have_readable_headers_and_widths():
@@ -27,7 +27,7 @@ def test_output_columns_have_readable_headers_and_widths():
         }
     ]
 
-    table = _to_data_table(array_data, "node", rows)
+    table = attribute_table(array_data, "node", rows)
     assert table.id == {"type": "selection-inspector", "group": "node"}
     assert table.children[0].data == rows
     # The integrated inspector displays attributes vertically, not as AG Grid columns.
@@ -43,7 +43,7 @@ def test_table_preserves_missing_output_values():
     array_data = SimpleNamespace(columns=["id"])
     rows = [{"id": 1, "output__u": None}]
 
-    table = _to_data_table(array_data, "node", rows)
+    table = attribute_table(array_data, "node", rows)
 
     assert table.children[0].data[0]["output__u"] is None
 
@@ -54,7 +54,7 @@ def test_multiseries_graph_accepts_different_series_counts(series_count):
     x_values = np.arange(4)
     y_values = np.arange(4 * series_count).reshape(4, series_count)
 
-    result = _add_attribute_traces(figure, x_values, y_values, "u")
+    result = add_attribute_traces(figure, x_values, y_values, "u")
 
     assert result is True
     assert len(figure.data) == series_count
@@ -68,7 +68,7 @@ def test_multiseries_graph_accepts_different_series_counts(series_count):
 def test_scalar_graph_creates_one_trace():
     figure = go.Figure()
 
-    result = _add_attribute_traces(
+    result = add_attribute_traces(
         figure,
         np.array([0, 1, 2]),
         np.array([230.0, 231.0, 229.0]),
@@ -92,7 +92,15 @@ def test_scalar_graph_creates_one_trace():
 def test_invalid_graph_shapes_are_rejected(x_values, y_values):
     figure = go.Figure()
 
-    result = _add_attribute_traces(figure, x_values, y_values, "u")
+    result = add_attribute_traces(figure, x_values, y_values, "u")
 
     assert result is False
     assert len(figure.data) == 0
+
+
+@pytest.mark.parametrize(("shape", "count"), [((3,), 1), ((3, 4), 4), ((0,), 0), ((2, 3), 0)])
+def test_attribute_callback_uses_validated_traces(monkeypatch, shape, count):
+    monkeypatch.setattr(element_selection, "_get_y_data_for_cell_selection", lambda *_: (np.arange(3), np.ones(shape)))
+    figure, style, _ = element_selection._create_attribute_graph(ComponentType.node, 1, "u")
+    assert len(figure.data) == count
+    assert style["display"] == ("block" if count else "none")

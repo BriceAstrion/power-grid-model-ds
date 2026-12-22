@@ -18,6 +18,7 @@ from power_grid_model_ds._core.visualizer.graph_action_styles import (
     GRAPH_ACTION_BUTTON_STYLE,
     GRAPH_ACTION_HEADER_STYLE,
 )
+from power_grid_model_ds._core.visualizer.graph_selections import measurement_key
 from power_grid_model_ds._core.visualizer.uncertainty_diagnostic_plot import (
     create_uncertainty_diagnostic_figure,
 )
@@ -43,26 +44,6 @@ def render_cards(prepared, combined):
             content = [_diagnostic_header(card.key, "Residual shown above")]
         cards.append(render_retained_graph_card(card.index, card.selection, card.figure, card.style, content))
     return cards
-
-
-def measurement_key(selection):
-    """Use a stable key that distinguishes voltage, active and reactive power."""
-    if not isinstance(selection, dict):
-        return None
-    group, column, sensor_id = (selection.get(k) for k in ("group", "column", "id"))
-    supported = {
-        ("sym_voltage_sensor", "u_measured"),
-        ("sym_power_sensor", "p_measured"),
-        ("sym_power_sensor", "q_measured"),
-        ("sym_current_sensor", "i_measured"),
-        ("sym_current_sensor", "i_angle_measured"),
-    }
-    if (group, column) not in supported or isinstance(sensor_id, bool):
-        return None
-    try:
-        return f"{group}|{int(sensor_id)}|{column}"
-    except (TypeError, ValueError, OverflowError):
-        return None
 
 
 def render_diagnostic(figure, graph_style, selection, hidden_diagnostics=None):

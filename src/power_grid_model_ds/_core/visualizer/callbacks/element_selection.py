@@ -3,16 +3,18 @@
 # SPDX-License-Identifier: MPL-2.0
 
 from typing import Any, cast
-from urllib.parse import quote
 
 import numpy as np
 import plotly.graph_objects as go
-from dash import ALL, MATCH, Input, Output, State, callback, callback_context, dcc, html, no_update
+from dash import ALL, MATCH, Input, Output, State, callback, callback_context, html, no_update
 from dash.exceptions import PreventUpdate
 from power_grid_model import ComponentType
 
 from power_grid_model_ds._core.model.grids.base import Grid
 from power_grid_model_ds._core.visualizer import residual_groups as residuals
+from power_grid_model_ds._core.visualizer.attribute_filters import filter_records
+from power_grid_model_ds._core.visualizer.attribute_plot import add_attribute_traces
+from power_grid_model_ds._core.visualizer.attribute_records import OUTPUT_PREFIX, scenario_rows
 from power_grid_model_ds._core.visualizer.callbacks import (
     retained_uncertainty_integration,
     standalone_uncertainty_retention,
@@ -37,6 +39,10 @@ from power_grid_model_ds._core.visualizer.graph_selections import (
     remove_graph_selection,
 )
 from power_grid_model_ds._core.visualizer.grid_utils import get_attr_data_from_dataset
+from power_grid_model_ds._core.visualizer.layout.attribute_table import (
+    FILTER_POPUP_STYLE,
+    attribute_table,
+)
 from power_grid_model_ds._core.visualizer.layout.selection_output import SELECTION_OUTPUT_HTML
 from power_grid_model_ds._core.visualizer.measurement_comparison import (
     DENSE_BATCH_NDIM,
@@ -47,14 +53,7 @@ from power_grid_model_ds._core.visualizer.measurement_comparison import (
     get_symmetric_power_comparison,
     get_symmetric_voltage_comparison,
 )
-from power_grid_model_ds._core.visualizer.scenario_selection import (
-    get_component_state,
-    get_effective_component_state,
-    get_scenario_count,
-    is_valid_scenario_index,
-)
 from power_grid_model_ds._core.visualizer.server_state import get_grid, get_output_data, get_update_data
-from power_grid_model_ds.arrays import IdArray
 
 _measurement_identity = measurement_identity_compat
 _update_retained_measurements = update_retained_measurements_compat
@@ -66,24 +65,6 @@ render_retained_uncertainty_diagnostics = standalone_uncertainty_retention.rende
 update_uncertainty_diagnostic_graph = uncertainty_callbacks.update_uncertainty_diagnostic_graph
 update_uncertainty_diagnostic_status = uncertainty_callbacks.update_uncertainty_diagnostic_status
 
-# AG Grid-style narrowing horizontal bars, used only in the attribute inspector.
-_FILTER_ICON = "data:image/svg+xml," + quote(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
-    'fill="none" stroke="#444" stroke-width="2.2" stroke-linecap="square">'
-    '<path d="M3 6H21 M7 12H17 M10 18H14"/></svg>'
-)
-_BORDER_STYLE = "1px solid #dee2e6"
-_OPERATORS = [
-    {"label": "Equals (=)", "value": "="},
-    {"label": "Not equal (!=)", "value": "!="},
-    {"label": "Greater than (>)", "value": ">"},
-    {"label": "Less than (<)", "value": "<"},
-    {"label": "Contains", "value": "contains"},
-]
-
-OUTPUT_PREFIX = "output__"
-SCALAR_ARRAY_DIMENSIONS = 2
-PHASE_COLORS = ("red", "green", "blue")
 BATCH_DIMENSIONS = DENSE_BATCH_NDIM
 
 
@@ -113,110 +94,12 @@ def display_selected_elements(
     for group, ids in items_to_visualize.items():
         data = getattr(grid, group).filter(id=list(set(ids)))
         panels.append(html.H5(group, style={"marginTop": "15px", "textAlign": "left"}))
-        panels.append(_to_data_table(data, group, _scenario_rows(data, group, scenario_index)))
+        panels.append(
+            attribute_table(
+                data, group, scenario_rows(data, group, scenario_index, get_update_data(), get_output_data())
+            )
+        )
     return panels
-
-
-_FILTER_POPUP_STYLE = {
-    "display": "none",
-    "position": "absolute",
-    "right": "0",
-    "top": "100%",
-    "zIndex": 20,
-    "padding": "10px",
-    "backgroundColor": "white",
-    "border": _BORDER_STYLE,
-    "boxShadow": "0 2px 8px #0002",
-}
-
-
-def _attribute_row(attribute: str, group: str) -> html.Div:
-    """Build one attribute row with a filter popup controlled by Dash."""
-    return html.Div(
-        [
-            html.Div(
-                [
-                    html.Span(
-                        f"Output: {attribute.removeprefix('output__')}"
-                        if attribute.startswith("output__")
-                        else attribute,
-                        style={"overflowWrap": "anywhere"},
-                    ),
-                    html.Div(
-                        [
-                            html.Button(
-                                html.Img(src=_FILTER_ICON, alt="", style={"width": "16px", "height": "16px"}),
-                                id={"type": "attribute-filter-toggle", "group": group, "attribute": attribute},
-                                n_clicks=0,
-                                type="button",
-                                title=f"Filter {attribute}",
-                                **{"aria-label": f"Filter {attribute}"},  # type: ignore[arg-type]
-                                style={
-                                    "display": "flex",
-                                    "alignItems": "center",
-                                    "justifyContent": "center",
-                                    "cursor": "pointer",
-                                    "width": "22px",
-                                    "height": "24px",
-                                    "border": "none",
-                                    "background": "transparent",
-                                    "padding": "0",
-                                },
-                            ),
-                            html.Div(
-                                [
-                                    dcc.Dropdown(
-                                        id={
-                                            "type": "attribute-filter-operator",
-                                            "group": group,
-                                            "attribute": attribute,
-                                        },
-                                        options=_OPERATORS,
-                                        value="=",
-                                        clearable=False,
-                                        style={"minWidth": "145px"},
-                                    ),
-                                    dcc.Input(
-                                        id={
-                                            "type": "attribute-filter-value",
-                                            "group": group,
-                                            "attribute": attribute,
-                                        },
-                                        type="text",
-                                        placeholder="Filter value",
-                                        debounce=True,
-                                        style={"width": "145px", "marginTop": "6px"},
-                                    ),
-                                ],
-                                id={"type": "attribute-filter-popup", "group": group, "attribute": attribute},
-                                style=_FILTER_POPUP_STYLE.copy(),
-                            ),
-                        ],
-                        style={"position": "relative"},
-                    ),
-                ],
-                style={
-                    "display": "flex",
-                    "justifyContent": "space-between",
-                    "alignItems": "center",
-                    "gap": "8px",
-                    "minWidth": "0",
-                    "padding": "10px",
-                    "borderRight": _BORDER_STYLE,
-                },
-            ),
-            html.Div(
-                id={"type": "attribute-values", "group": group, "attribute": attribute},
-                style={"minWidth": "0", "padding": "10px", "overflowWrap": "anywhere"},
-            ),
-        ],
-        style={
-            "display": "grid",
-            "gridTemplateColumns": "minmax(0, 1fr) minmax(0, 1fr)",
-            "borderBottom": _BORDER_STYLE,
-            "alignItems": "stretch",
-        },
-    )
 
 
 def _create_voltage_comparison_figure(
@@ -393,110 +276,8 @@ def toggle_attribute_filter(_clicks, popup_ids, popup_styles):
 
     should_open = (popup_styles[target] or {}).get("display") != "block"
     return [
-        {**(style or _FILTER_POPUP_STYLE), "display": "block" if should_open and index == target else "none"}
+        {**(style or FILTER_POPUP_STYLE), "display": "block" if should_open and index == target else "none"}
         for index, style in enumerate(popup_styles)
-    ]
-
-
-def _base_rows(array_data: IdArray) -> list[dict[str, Any]]:
-    """Return independent Python values for the existing attribute inspector."""
-    rows = []
-    for entry in array_data:
-        row = {}
-        for attribute in array_data.columns:
-            value = entry[attribute]
-            row[attribute] = value.item() if value.ndim == 1 else value.tolist().pop()
-        rows.append(row)
-    return rows
-
-
-def _scenario_rows(array_data: IdArray, group: str, scenario_index: int | None):
-    """Overlay scenario inputs and append outputs to existing inspector records."""
-    rows = _base_rows(array_data)
-    update_data, output_data = get_update_data(), get_output_data()
-    count = get_scenario_count(update_data, output_data)
-    if scenario_index is None or not is_valid_scenario_index(scenario_index, count):
-        return rows
-    component_type = ComponentType(group)
-    for row in rows:
-        component_id = int(row["id"])
-        effective = get_effective_component_state(row, update_data, component_type, component_id, scenario_index)
-        if output_data is not None:
-            output = get_component_state(output_data, component_type, component_id, scenario_index)
-            if output:
-                effective.update({f"{OUTPUT_PREFIX}{key}": value for key, value in output.items() if key != "id"})
-        row.clear()
-        row.update(effective)
-    return rows
-
-
-def _to_data_table(array_data: IdArray, group: str, records: list[dict[str, Any]] | None = None) -> html.Div:
-    """Preserve the integrated inspector and expose scenario-effective attributes."""
-    if records is None:
-        records = _base_rows(array_data)
-    attributes = list(array_data.columns)
-    attributes.extend(sorted({key for record in records for key in record if key.startswith(OUTPUT_PREFIX)}))
-    attribute_rows = [_attribute_row(attribute, group) for attribute in attributes]
-    return html.Div(
-        [
-            dcc.Store(id={"type": "attribute-records", "group": group}, data=records),
-            html.Div(
-                [html.Strong("Attribute"), html.Strong("Value")],
-                style={
-                    "display": "grid",
-                    "gridTemplateColumns": "1fr 1fr",
-                    "padding": "10px",
-                    "backgroundColor": "#f8f9fa",
-                    "borderBottom": _BORDER_STYLE,
-                },
-            ),
-            *attribute_rows,
-        ],
-        id={"type": "selection-inspector", "group": group},
-        style={"border": _BORDER_STYLE, "borderRadius": "8px", "marginBottom": "16px"},
-    )
-
-
-def _matches(value: Any, operator: str, query: str) -> bool:
-    """Compare one attribute value with a user-supplied filter."""
-    if value is None:
-        return False
-
-    if operator == "contains":
-        return query.casefold() in str(value).casefold()
-
-    # Array-valued attributes support text equality but not numeric ordering.
-    if isinstance(value, list):
-        left, right = str(value), query
-        return (left == right and operator == "=") or (left != right and operator == "!=")
-
-    try:
-        left_number, right_number = float(value), float(query)
-    except (TypeError, ValueError):
-        left_text, right_text = str(value), query
-        return (left_text == right_text and operator == "=") or (left_text != right_text and operator == "!=")
-
-    return {
-        "=": left_number == right_number,
-        "!=": left_number != right_number,
-        ">": left_number > right_number,
-        "<": left_number < right_number,
-    }.get(operator, False)
-
-
-def _active_attribute_filters(filter_ids, operators, values):
-    return [
-        (item_id["attribute"], operator, str(value).strip())
-        for item_id, operator, value in zip(filter_ids, operators, values, strict=True)
-        if value is not None and str(value).strip()
-    ]
-
-
-def _matching_attribute_records(records, active_filters):
-    return [
-        record
-        for record in records
-        if all(_matches(record.get(attribute), operator, query) for attribute, operator, query in active_filters)
     ]
 
 
@@ -560,8 +341,7 @@ def _attribute_value_cell(output_id, matching, include_id):
 def update_attribute_values(operators, values, filter_ids, records, output_ids):
     """Apply all active attribute filters to the selected components."""
     records = records or []
-    active_filters = _active_attribute_filters(filter_ids, operators, values)
-    matching = _matching_attribute_records(records, active_filters)
+    matching = filter_records(records, filter_ids, operators, values)
     include_id = len(records) > 1
     return [_attribute_value_cell(output_id, matching, include_id) for output_id in output_ids]
 
@@ -788,20 +568,8 @@ def _create_attribute_graph(comp_type: ComponentType, component_id: int, column:
     if x_array is None or y_array is None:
         return go.Figure(), hidden, hidden
     fig = go.Figure()
-    if y_array.ndim == 1:
-        fig.add_trace(go.Scatter(x=x_array, y=y_array, mode="lines", line={"width": 2}))
-    else:
-        for index in range(y_array.shape[1]):
-            colour = ["red", "green", "blue"][index % 3]
-            fig.add_trace(
-                go.Scatter(
-                    x=x_array,
-                    y=y_array[:, index],
-                    mode="lines",
-                    line={"width": 2, "color": colour},
-                    name=f"{column}_phase_{index}",
-                )
-            )
+    if not add_attribute_traces(fig, x_array, y_array, column):
+        return fig, hidden, hidden
     fig.update_layout(
         title=f"{comp_type.value} - {column} - id={component_id}",
         xaxis_title="Scenario Index",
@@ -875,51 +643,6 @@ def _prepare_cards(retained_selections, sigma_multiplier, hidden_diagnostics):
             )
         )
     return cards
-
-
-def _add_attribute_traces(
-    fig: go.Figure,
-    x_array: np.ndarray,
-    y_array: np.ndarray,
-    column_id: str,
-) -> bool:
-    """Add scalar or multi-series traces without assuming exactly three phases."""
-    x_values = np.asarray(x_array)
-    y_values = np.asarray(y_array)
-
-    if x_values.ndim != 1 or x_values.size == 0:
-        return False
-
-    if y_values.ndim == 1:
-        if y_values.size != x_values.size:
-            return False
-
-        fig.add_trace(
-            go.Scatter(
-                x=x_values,
-                y=y_values,
-                mode="lines",
-                line={"width": 2},
-            )
-        )
-        return True
-
-    if y_values.ndim != SCALAR_ARRAY_DIMENSIONS or y_values.shape[0] != x_values.size or y_values.shape[1] == 0:
-        return False
-
-    for index in range(y_values.shape[1]):
-        color = PHASE_COLORS[index % len(PHASE_COLORS)]
-        fig.add_trace(
-            go.Scatter(
-                x=x_values,
-                y=y_values[:, index],
-                mode="lines",
-                line={"width": 2, "color": color},
-                name=f"{column_id}_phase_{index}",
-            )
-        )
-
-    return True
 
 
 def _get_y_data_for_cell_selection(

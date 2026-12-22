@@ -15,7 +15,7 @@ import pytest
 from numpy.testing import assert_allclose, assert_array_equal
 from power_grid_model import ComponentType, MeasuredTerminalType
 
-from power_grid_model_ds._core.visualizer import measurement_comparison as module
+from power_grid_model_ds._core.visualizer import measurement_comparison as module, sensor_targets
 
 
 def _array(ids, **fields):
@@ -55,7 +55,7 @@ def test_flow_sensor_maps_to_expected_output(terminal, component, attribute, exp
     sensor_type = ComponentType.sym_power_sensor if attribute != "i_measured" else ComponentType.sym_current_sensor
     grid = _grid(sensor_type, 17, 42, terminal, {component: [42]})
     # Grid stand-in exposes all candidate component collections, even when empty.
-    for candidate in module._FLOW_SENSOR_TERMINAL_COMPONENT_TYPES[terminal]:
+    for candidate in sensor_targets._FLOW_SENSOR_TERMINAL_COMPONENT_TYPES[terminal]:
         if not hasattr(grid, candidate.value):
             setattr(grid, candidate.value, _array([]))
     assert module.get_associated_sensor_data(grid, sensor_type, 17, attribute) == (component, expected, 42)
@@ -69,7 +69,7 @@ def test_flow_mapping_ignores_other_component_ids():
         MeasuredTerminalType.branch_from,
         {ComponentType.line: [99], ComponentType.transformer: [42]},
     )
-    for candidate in module._BRANCH_COMPONENT_TYPES:
+    for candidate in sensor_targets._BRANCH_COMPONENT_TYPES:
         if not hasattr(grid, candidate.value):
             setattr(grid, candidate.value, _array([]))
     assert module.get_associated_sensor_data(grid, ComponentType.sym_power_sensor, 17, "p_measured") == (

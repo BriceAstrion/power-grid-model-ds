@@ -6,6 +6,14 @@
 
 from typing import TypedDict
 
+_SUPPORTED_MEASUREMENTS = {
+    ("sym_voltage_sensor", "u_measured"),
+    ("sym_power_sensor", "p_measured"),
+    ("sym_power_sensor", "q_measured"),
+    ("sym_current_sensor", "i_measured"),
+    ("sym_current_sensor", "i_angle_measured"),
+}
+
 
 class GraphSelection(TypedDict):
     """Identity of a selected component attribute."""
@@ -37,3 +45,16 @@ def remove_graph_selection(
 def clear_graph_selections() -> list[GraphSelection]:
     """Remove all retained graph selections."""
     return []
+
+
+def measurement_key(selection):
+    """Use a stable key that distinguishes voltage, active and reactive power."""
+    if not isinstance(selection, dict):
+        return None
+    group, column, sensor_id = (selection.get(k) for k in ("group", "column", "id"))
+    if (group, column) not in _SUPPORTED_MEASUREMENTS or isinstance(sensor_id, bool):
+        return None
+    try:
+        return f"{group}|{int(sensor_id)}|{column}"
+    except (TypeError, ValueError, OverflowError):
+        return None

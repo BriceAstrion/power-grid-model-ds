@@ -118,6 +118,18 @@
           y: direction.x,
         };
 
+        function traceArrowhead() {
+          ctx.moveTo(
+            arrowBase.x + perpendicular.x * arrowHeadWidth,
+            arrowBase.y + perpendicular.y * arrowHeadWidth
+          );
+          ctx.lineTo(arrowTip.x, arrowTip.y);
+          ctx.lineTo(
+            arrowBase.x - perpendicular.x * arrowHeadWidth,
+            arrowBase.y - perpendicular.y * arrowHeadWidth
+          );
+        }
+
         ctx.save();
         ctx.strokeStyle = LOAD_COLOR;
         ctx.fillStyle = LOAD_COLOR;
@@ -145,15 +157,7 @@
 
         // Draw an open V-shaped load arrowhead.
         ctx.beginPath();
-        ctx.moveTo(
-          arrowBase.x + perpendicular.x * arrowHeadWidth,
-          arrowBase.y + perpendicular.y * arrowHeadWidth
-        );
-        ctx.lineTo(arrowTip.x, arrowTip.y);
-        ctx.lineTo(
-          arrowBase.x - perpendicular.x * arrowHeadWidth,
-          arrowBase.y - perpendicular.y * arrowHeadWidth
-        );
+        traceArrowhead();
         ctx.stroke();
 
         if (symbol.selected()) {
@@ -167,15 +171,7 @@
           ctx.beginPath();
           ctx.moveTo(arrowStart.x, arrowStart.y);
           ctx.lineTo(arrowTip.x, arrowTip.y);
-          ctx.moveTo(
-            arrowBase.x + perpendicular.x * arrowHeadWidth,
-            arrowBase.y + perpendicular.y * arrowHeadWidth
-          );
-          ctx.lineTo(arrowTip.x, arrowTip.y);
-          ctx.lineTo(
-            arrowBase.x - perpendicular.x * arrowHeadWidth,
-            arrowBase.y - perpendicular.y * arrowHeadWidth
-          );
+          traceArrowhead();
           ctx.stroke();
           ctx.restore();
         }

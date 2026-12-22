@@ -9,34 +9,9 @@ responsible for actual graph retention and diagnostic rendering.
 """
 
 from dash import dcc, html
-from power_grid_model import ComponentType
 
 from power_grid_model_ds._core.visualizer.callbacks.uncertainty_callbacks import _matches_comparison_selection
-
-
-def _measurement_identity(selected_cell):
-    """Identify supported measurements without conflating p and q sensors."""
-    if not isinstance(selected_cell, dict):
-        return None
-    group = selected_cell.get("group")
-    attribute = selected_cell.get("column")
-    allowed = {
-        (ComponentType.sym_voltage_sensor.value, "u_measured"),
-        (ComponentType.sym_power_sensor.value, "p_measured"),
-        (ComponentType.sym_power_sensor.value, "q_measured"),
-        ("sym_current_sensor", "i_measured"),
-        ("sym_current_sensor", "i_angle_measured"),
-    }
-    if (group, attribute) not in allowed:
-        return None
-    sensor_id = selected_cell.get("id")
-    try:
-        if isinstance(sensor_id, bool):
-            raise ValueError("Boolean sensor ID")
-        sensor_id = int(sensor_id)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return f"{group}|{sensor_id}|{attribute}"
+from power_grid_model_ds._core.visualizer.graph_selections import measurement_key as _measurement_identity
 
 
 def _retained_uncertainty_key(figure):
@@ -146,6 +121,44 @@ def _update_retained_measurements(entries, *, action, **options):
     return retained
 
 
+def _card_header(title, key, button_type, remove_label):
+    return html.Div(
+        [
+            html.Strong(title),
+            html.Button(
+                [
+                    html.Span(
+                        "✕",
+                        style={
+                            "fontSize": "20px",
+                            "fontWeight": "bold",
+                            "marginRight": "0px",
+                            "verticalAlign": "middle",
+                        },
+                    ),
+                    remove_label,
+                ],
+                id={"type": button_type, "index": key},
+                n_clicks=0,
+                type="button",
+                className="btn btn-outline-danger",
+                style={
+                    "display": "inline-flex",
+                    "alignItems": "center",
+                    "justifyContent": "center",
+                    "gap": "8px",
+                    "padding": "8px 14px",
+                    "fontSize": "14px",
+                    "fontWeight": "600",
+                    "borderWidth": "2px",
+                    "borderRadius": "7px",
+                },
+            ),
+        ],
+        style={"display": "flex", "justifyContent": "space-between", "alignItems": "center"},
+    )
+
+
 def render_retained_uncertainty_diagnostics(entries):
     """Render each comparison with its own independently removable diagnostic."""
     if not entries:
@@ -161,80 +174,14 @@ def render_retained_uncertainty_diagnostics(entries):
         has_diagnostic = isinstance(diagnostic, dict)
         remove_label = "Remove measurement + normalized residual" if has_diagnostic else "Remove"
         children = [
-            html.Div(
-                [
-                    html.Strong(title),
-                    html.Button(
-                        [
-                            html.Span(
-                                "✕",
-                                style={
-                                    "fontSize": "20px",
-                                    "fontWeight": "bold",
-                                    "marginRight": "0px",
-                                    "verticalAlign": "middle",
-                                },
-                            ),
-                            remove_label,
-                        ],
-                        id={"type": "retained-measurement-remove", "index": key},
-                        n_clicks=0,
-                        type="button",
-                        className="btn btn-outline-danger",
-                        style={
-                            "display": "inline-flex",
-                            "alignItems": "center",
-                            "justifyContent": "center",
-                            "gap": "8px",
-                            "padding": "8px 14px",
-                            "fontSize": "14px",
-                            "fontWeight": "600",
-                            "borderWidth": "2px",
-                            "borderRadius": "7px",
-                        },
-                    ),
-                ],
-                style={"display": "flex", "justifyContent": "space-between", "alignItems": "center"},
-            ),
+            _card_header(title, key, "retained-measurement-remove", remove_label),
             dcc.Graph(figure=comparison, config={"displayModeBar": True}),
         ]
         if has_diagnostic:
             children.extend(
                 [
-                    html.Div(
-                        [
-                            html.Strong("Normalized residual"),
-                            html.Button(
-                                [
-                                    html.Span(
-                                        "✕",
-                                        style={
-                                            "fontSize": "20px",
-                                            "fontWeight": "bold",
-                                            "marginRight": "0px",
-                                            "verticalAlign": "middle",
-                                        },
-                                    ),
-                                    "Remove normalized residual",
-                                ],
-                                id={"type": "retained-uncertainty-remove", "index": key},
-                                n_clicks=0,
-                                type="button",
-                                className="btn btn-outline-danger",
-                                style={
-                                    "display": "inline-flex",
-                                    "alignItems": "center",
-                                    "justifyContent": "center",
-                                    "gap": "8px",
-                                    "padding": "8px 14px",
-                                    "fontSize": "14px",
-                                    "fontWeight": "600",
-                                    "borderWidth": "2px",
-                                    "borderRadius": "7px",
-                                },
-                            ),
-                        ],
-                        style={"display": "flex", "justifyContent": "space-between", "alignItems": "center"},
+                    _card_header(
+                        "Normalized residual", key, "retained-uncertainty-remove", "Remove normalized residual"
                     ),
                     dcc.Graph(figure=diagnostic, config={"displayModeBar": True}),
                 ]
