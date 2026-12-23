@@ -1,0 +1,53 @@
+/* SPDX-FileCopyrightText: Contributors to the Power Grid Model project <powergridmodel@lfenergy.org>
+ * SPDX-License-Identifier: MPL-2.0 */
+#pgm-network-tip {
+    position: fixed;
+    z-index: 1085;
+    pointer-events: none;
+    width: max-content;
+    min-width: min(250px, 100%);
+    padding: 12px 14px;
+    background: white;
+    color: #172539;
+    border: 1px solid #dfe5ec;
+    border-radius: 12px;
+    box-shadow: 0 5px 20px #11182738;
+    font: 400 13px/1.45 "Segoe UI", Arial, sans-serif;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+    box-sizing: border-box;
+}
+#pgm-network-tip[hidden] { display: none; }
+#pgm-network-tip * { font: inherit; }
+#pgm-network-tip > div {
+    display: flex;
+    gap: 16px;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 5px;
+}
+#pgm-network-tip > div:first-child { margin: 0 0 8px; }
+#pgm-network-tip > div:first-child span {
+    background: #edf3fa;
+    color: #284e77;
+    border-radius: 6px;
+    padding: 2px 8px;
+}
+#pgm-network-tip :is(strong,b) { font-weight: 600; }
+#pgm-network-tip :is(span,th,small) { color: #48596d; }
+#pgm-network-tip small {
+    display: block;
+    margin-top: 9px;
+    padding-top: 8px;
+    border-top: 1px solid #e3e8ef;
+}
+#pgm-network-tip table { border-collapse: collapse; width: 100%; }
+#pgm-network-tip :is(td,th) { text-align: right; padding: 3px 0 3px 12px; }
+#pgm-network-tip td { font-weight: 600; }
+#pgm-network-tip :is(td,th):first-child {
+    text-align: left;
+    padding-left: 0;
+    font-weight: 400;
+    color: #48596d;
+}
+#pgm-network-tip .pgm-open { color: #974200; }
