@@ -32,7 +32,7 @@ def get_scenario_selection_html() -> html.Div:
     scenario_input = html.Div(
         [
             html.Label(
-                "Scenario index",
+                "Scenario index (0-based)",
                 htmlFor="scenario-selector",
                 className="form-label fw-semibold small mb-1",
             ),
