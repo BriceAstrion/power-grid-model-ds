@@ -65,13 +65,24 @@
         const phases = Object.values(item).some(v=>Array.isArray(v)&&v.length===3);
         let caption = "Select a scenario to see readings.";
         if (snapshot.index !== null) {
-            caption = "Scenario index " + snapshot.index;
+            const [index, number, quantity] = snapshot.request;
+            if (index == null) {
+                caption = "Heatmap scenario " + number + " · Scenario index " + snapshot.index;
+            } else {
+                caption = "Network state · Scenario index " + snapshot.index;
+                if (quantity && quantity !== "none" && Number.isInteger(number)
+                    && number > 0 && number <= snapshot.count && number !== index + 1) {
+                    caption += " · Heatmap shows scenario " + number;
+                }
+            }
             if (phases) caption += " · A / B / C";
             if (!snapshot.hasResults) caption += " · No calculated readings";
         } else if (!snapshot.count) {
             caption = "No scenario data available.";
-        } else if (snapshot.request[0] !== null && snapshot.request[0] !== undefined) {
+        } else if (snapshot.request[0] != null) {
             caption = "Choose a scenario index from 0 to " + (snapshot.count - 1) + ".";
+        } else if (snapshot.request[2] && snapshot.request[2] !== "none" && snapshot.request[1] != null) {
+            caption = "Choose a heatmap scenario from 1 to " + snapshot.count + ".";
         }
         add(tip, "small", caption);
         tip.hidden=false;
