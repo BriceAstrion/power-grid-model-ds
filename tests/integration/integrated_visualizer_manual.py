@@ -84,6 +84,7 @@ from power_grid_model_ds._core.visualizer.scenario_selection import get_scenario
 from power_grid_model_ds._core.visualizer.uncertainty_diagnostics import get_uncertainty_relative_discrepancy
 from power_grid_model_ds.arrays import SymPowerSensorArray, SymVoltageSensorArray
 from power_grid_model_ds.visualizer import visualize
+from tests.integration.visualizer.radial_layout import position_radial_grid
 from tests.integration.visualizer_tests import get_coordinated_three_phase_grid
 
 
@@ -1484,6 +1485,8 @@ def run_extended_case(args):
         grid, updates, output, count = generate_dataset(
             args.nodes, args.days, args.step_minutes, args.generator_dir, mixed=args.case == "calculated-mixed"
         )
+        grid.set_feeder_ids()
+        grid = position_radial_grid(grid)
         step = args.step_minutes
     else:
         records = (
