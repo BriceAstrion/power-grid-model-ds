@@ -17,6 +17,7 @@ from power_grid_model_ds._core.visualizer.callbacks import (  # noqa: F401  # py
     element_selection,
     feeder_agreement,
     header,
+    hover,
     scenario_selection,
     search_form,
     workspace,
@@ -364,6 +365,8 @@ def get_app_layout(grid: Grid, *, feeder_colors: FeederColors = True) -> html.Di
     return html.Div(
         [
             columns_store,
+            dcc.Store(id="network-hover-data"),
+            html.Div(id="network-hover-sync", hidden=True),
             # State used by the workspace toolbar callbacks.
             dcc.Store(
                 id="workspace-panel-state",
